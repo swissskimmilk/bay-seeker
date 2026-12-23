@@ -12,14 +12,14 @@ const copied = async label => { let link; Object.defineProperty(W.navigator, "cl
 const decodeLink = async l => { const b = Uint8Array.from(atob(l.split("#g=")[1].replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)); return JSON.parse(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text()); };
 (async () => {
   localStorage.removeItem("seeker");
-  await open("/?admin");
+  await open("../?admin");
   const all = left(); ok("whole bay loads", all > 15000, all);
   tap("Counties"); tap("San Francisco"); const sf = left(); ok("county map", sf > 2000 && sf < 5000, sf);
   tap("Cities"); await zz(50); tap("Berkeley"); const bk = left(); ok("city map", bk > 200 && bk < 1500, bk);
   tap("Draw it"); tap("Draw the area"); ok("corner needed", D.querySelector("#pick .main").disabled);
   D.querySelector("#pick").querySelector(".sun").click(); ok("one corner", /1 corners|corner under/.test(text("#pick"))); tap("Cancel");
   tap("Counties"); await zz(50); ok("county remembered", left() === sf);
-  { const s = JSON.parse(localStorage.seeker); s.key = s.badKey = "test-key"; localStorage.seeker = JSON.stringify(s); } await open("/?admin");   // a refused key: open map
+  { const s = JSON.parse(localStorage.seeker); s.key = s.badKey = "test-key"; localStorage.seeker = JSON.stringify(s); } await open("../?admin");   // a refused key: open map
   const invite = await copied("Copy invite link");
   tap("Ask"); tap("Matching"); tap("City"); await until("split", () => D.querySelector(".outcome")); ok("what-if records nothing", left() === sf && /San Francisco/.test(text("#body")));
   D.querySelector(".back").click();
