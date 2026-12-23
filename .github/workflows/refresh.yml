@@ -1,0 +1,24 @@
+name: Refresh data
+on:
+  schedule: [{ cron: "17 11 * * 1" }]
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - id: build
+        run: python tools/build_transit.py
+        continue-on-error: true      # a feed that is down keeps its earlier copy
+      - run: python tools/build_places.py
+        continue-on-error: true      # the public OpenStreetMap server is often full
+      - run: |
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add data
+          git diff --cached --quiet || (git commit -m "Refresh data" && git push)
+      - if: steps.build.outcome == 'failure'
+        run: echo "::error::Some feeds failed, see the build step" && exit 1

@@ -1,0 +1,39 @@
+<!doctype html><title>running</title><pre id="log"></pre><iframe id="f" style="width:390px;height:800px;border:0"></iframe>
+<script>
+// Clicks through the real app. Served from the project root: /tools/test_app.html
+const f = document.querySelector("#f"), log = t => document.querySelector("#log").append(t + "\n"), zz = ms => new Promise(r => setTimeout(r, ms));
+let D, W;
+const until = async (what, fn) => { for (let i = 0; i < 400; i++) { try { const v = fn(); if (v) return v; } catch {} await zz(100); } throw Error("never: " + what); };
+const open = async url => { f.src = "about:blank"; await zz(200); f.src = url; await until("ready", () => { D = f.contentDocument; W = f.contentWindow; return D.querySelectorAll("#tabs button").length === 4; }); };
+const tap = t => { const b = [...D.querySelectorAll("button")].find(b => b.textContent.trim().startsWith(t)); if (!b) throw Error("no button " + t); b.click(); };
+const left = () => +D.querySelector("#top b").textContent.replace(/,/g, ""), text = s => D.querySelector(s).innerText;
+const ok = (name, cond, extra = "") => { log((cond ? "ok   " : "FAIL ") + name + " " + extra); if (!cond) document.title = "FAIL"; };
+const copied = async label => { let link; Object.defineProperty(W.navigator, "clipboard", { configurable: true, value: { writeText: async t => { link = t; } } }); W.navigator.share = undefined; tap(label); return until("link", () => link); };
+const decodeLink = async l => { const b = Uint8Array.from(atob(l.split("#g=")[1].replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)); return JSON.parse(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text()); };
+(async () => {
+  localStorage.removeItem("seeker");
+  await open("/?admin");
+  const all = left(); ok("whole bay loads", all > 15000, all);
+  tap("Counties"); tap("San Francisco"); const sf = left(); ok("county map", sf > 2000 && sf < 5000, sf);
+  tap("Cities"); await zz(50); tap("Berkeley"); const bk = left(); ok("city map", bk > 200 && bk < 1500, bk);
+  tap("Draw it"); tap("Draw the area"); ok("corner needed", D.querySelector("#pick .main").disabled);
+  D.querySelector("#pick").querySelector(".sun").click(); ok("one corner", /1 corners|corner under/.test(text("#pick"))); tap("Cancel");
+  tap("Counties"); await zz(50); ok("county remembered", left() === sf);
+  { const s = JSON.parse(localStorage.seeker); s.key = s.badKey = "test-key"; localStorage.seeker = JSON.stringify(s); } await open("/?admin");   // a refused key: open map
+  const invite = await copied("Copy invite link");
+  tap("Ask"); tap("Matching"); tap("City"); await until("split", () => D.querySelector(".outcome")); ok("what-if records nothing", left() === sf && /San Francisco/.test(text("#body")));
+  D.querySelector(".back").click();
+  tap("Radar"); await until("split", () => D.querySelector(".outcome")); tap("Yes, inside"); tap("Save answer"); const r = left(); ok("radar rules out", r > 0 && r < sf, r);
+  tap("Matching"); tap("Transit line"); [...D.querySelectorAll(".badge")].find(b => b.getAttribute("aria-label") === "Muni N").click(); tap("Yes, same"); tap("Save answer"); ok("line match", left() < r, left());
+  tap("Radar"); await until("split", () => D.querySelector(".outcome")); tap("Ask it, answer later"); ok("waiting clock", /4:5\d|5:00/.test(text("#body")));
+  tap("Game"); const now = left(), game = await copied("Copy game link");
+  localStorage.removeItem("seeker"); await open(game); ok("game link carries questions", left() === now && JSON.parse(localStorage.seeker).qs.length === 3, left());
+  tap("Ask"); while (D.querySelector('[aria-label="Remove question"]')) D.querySelector('[aria-label="Remove question"]').click(); ok("removing restores", left() === sf);
+  localStorage.removeItem("seeker"); await open(invite); tap("Game"); ok("invite sets the map, no admin", left() === sf && /San Francisco County/.test(text("#body")) && !/Set up/.test(text("#body")));
+  ok("links carry no key", !/"key"/.test(JSON.stringify(await decodeLink(invite))) && !/"key"/.test(JSON.stringify(await decodeLink(game))));
+  tap("Places"); tap("Aquarium"); await until("list", () => /in the game map/.test(text("#body"))); ok("places list", /2 in the game map/.test(text("#body")) && /Steinhart/.test(text("#body")));
+  tap("Ask"); tap("Measuring"); await until("split", () => D.querySelector(".outcome")); tap("Aquarium"); await zz(300); ok("measuring splits", D.querySelectorAll(".outcome").length === 2 && !/Museum/.test(text("#body")));
+  tap("Lines"); ok("agencies", /SMART/.test(text("#body")) && /Caltrain/.test(text("#body")) && /SamTrans/.test(text("#body")));
+  if (document.title !== "FAIL") document.title = "PASS"; log(document.title);
+})().catch(e => { log("FAIL " + e.stack); document.title = "FAIL"; });
+</script>
