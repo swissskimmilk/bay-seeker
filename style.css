@@ -137,3 +137,6 @@ body.picking #sheet, body.picking #tabs, body.picking #fabs { display: none; }
 .dark .maplibregl-ctrl-attrib { background: #262a52; color: #f1f2ff; } .dark .maplibregl-ctrl-attrib a { color: #f1f2ff; } .dark .maplibregl-ctrl-attrib-button { filter: invert(1); }
 #toast { border-radius: 16px; padding: 13px 18px 10px; } .dark #toast { background: var(--main); color: var(--onmain); }
 ::placeholder { color: var(--soft); opacity: 1; }
+.miles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 7px; margin: 4px 0 8px; } .miles:not(:has(:nth-child(5))) { grid-auto-flow: column; grid-auto-columns: 1fr; grid-template-columns: none; }
+.miles .chip { padding-inline: 0; text-align: center; min-height: 40px; white-space: nowrap; }
+.point { margin: 2px 0; }

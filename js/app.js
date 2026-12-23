@@ -196,6 +196,7 @@ function draw() {
   if (q?.at) marks.push({ at: q.at, c: "#1d2050" });
   if (q?.to) marks.push({ at: q.to, c: "#d1495b" });
   if (q?.at && q.to) L.push(new deck.PathLayer({ id: "move", data: [[q.at, q.to]], getPath: lonlat, widthUnits: "pixels", getWidth: 3, getColor: ink }));
+  if (q?.type === "thermo" && q.miles) L.push(poly("reach", keep("reach", [q.at[0], q.at[1], q.miles], () => circle(q.at, q.miles * MILE, 120)), null, [...ink.slice(0, 3), 110], 1.5));
   const corners = picking?.points || (q?.type === "area" ? q.points : null);
   if (corners?.length) {
     marks.push(...corners.map(at => ({ at, c: "#1f6fe5" })));
@@ -262,6 +263,15 @@ async function placesFor(kind) {   // the places that count for a question
 // ---------- questions
 const tentacleReaches = () => SIZES[S.game.size].tentacles.filter(m => TENTACLE_KINDS[m].map(kindOf).some(listed));
 const firstTentacle = m => TENTACLE_KINDS[m].find(k => listed(kindOf(k)));
+// A thermometer starts with an End the set distance away, toward the middle of what is left, so the split shows
+// before anyone travels. It counts as planned until the seekers put in where they really ended up.
+function planEnd(q) {
+  const mid = alive.size ? [0, 1].map(i => [...alive].reduce((a, s) => a + s.at[i], 0) / alive.size) : q.at, far = distance(q.at, mid) > .3;
+  const v = far ? [mid[0] - q.at[0], mid[1] - q.at[1]] : [.01, 0], km = q.miles * MILE * 1.001; let k = 1;
+  for (let i = 0; i < 4; i++) k *= km / distance(q.at, [q.at[0] + v[0] * k, q.at[1] + v[1] * k]);
+  q.to = [q.at[0] + v[0] * k, q.at[1] + v[1] * k]; q.planned = true;
+}
+const showMove = q => map.fit([Math.min(q.at[0], q.to[0]), Math.min(q.at[1], q.to[1]), Math.max(q.at[0], q.to[0]), Math.max(q.at[1], q.to[1])], pad());
 function newDraft(type) {
   let at = me || visibleCenter();
   if (!me && alive.size && !contains(base, toPlane(at))) {   // off the game map: start at the stop nearest the middle of what is left
@@ -271,7 +281,7 @@ function newDraft(type) {
   const q = { id: Date.now().toString(36), type, at };
   if (type === "radar") q.miles = 1;
   if (type === "match" || type === "measure") q.kind = "aquarium";
-  if (type === "thermo") q.to = null;
+  if (type === "thermo") { q.miles = SIZES[S.game.size].thermo[0]; planEnd(q); }
   if (type === "tentacle") { q.miles = tentacleReaches()[0]; q.kind = firstTentacle(q.miles); }
   if (type === "photo") { q.note = PHOTOS[0]; delete q.at; }
   if (type === "area") { delete q.at; q.points = []; q.note = ""; }
@@ -335,13 +345,15 @@ const fold = (title, ...kids) => h("details", {}, h("summary", {}, title), kids)
 
 function pointRow(label, field_) {
   const q = draft.q;
-  const set = p => { q[field_] = p; resplit(); };
-  return h("div", { cls: "point" }, h("span", {}, h("b", {}, label), h("small", {}, q[field_] ? near(q[field_]) : "Not set")),
+  const set = p => { q[field_] = p; if (q.planned) field_ === "to" ? q.planned = false : planEnd(q); resplit(); };
+  const gone = field_ === "to" && q.to && distance(q.at, q.to) / MILE, short = gone && !q.planned && q.miles && gone < q.miles * .99;
+  return h("div", { cls: "point" }, h("span", {}, h("b", {}, label + (field_ === "to" && q.planned ? " (planned)" : "")), h("small", { cls: short ? "bad" : "" }, gone ? `${gone.toFixed(1)} mi from start${short ? `, short of ${q.miles}` : ""}` : q[field_] ? near(q[field_]) : "Not set")),
     iconBtn("me", label + ": my location", () => locate(p => { set(p); render(); map.go(p, Math.max(12, map.zoom()), pad()); }), "fill"),
-    iconBtn("pin", label + ": pick on map", () => { const old = q[field_]; pickPoint(label, old || q.at, p => { set(p); pickBar(); }, set); picking.onCancel = () => set(old); }, "fill"));
+    iconBtn("pin", label + ": pick on map", () => { const old = q[field_], was = [q.to, q.planned]; pickPoint(label, old || q.at, p => { set(p); pickBar(); }, set); picking.onCancel = () => { q[field_] = old; [q.to, q.planned] = field_ === "to" ? [old, was[1]] : was; resplit(); }; }, "fill"));
 }
 function near(at) { let b, d = 1e9; for (const s of stops) { const k = distance(at, s.at); if (k < d) { d = k; b = s; } } return b ? `${(d / MILE).toFixed(1)} mi from ${b.name}` : ""; }
 
+const shortMiles = m => m === .25 ? "¼" : m === .5 ? "½" : String(m);
 function draftView() {
   const { q, split, busy, error } = draft, t = TYPES[q.type];
   const kinds = (q.type === "tentacle" ? TENTACLE_KINDS[q.miles].map(kindOf) : PLACE_KINDS).filter(listed);
@@ -350,7 +362,8 @@ function draftView() {
   return [
     h("div", { cls: "hero", style: tint(TYPE_COLOR[q.type]) }, iconBtn("back", "Back", () => { draft = null; view = null; render(); draw(); }), h("div", { cls: "grow" }, h("h2", {}, t.label), h("small", {}, t.cost)), art(q.type)),
     saved && btn("Remove question", () => remove(q.id), "bad wide"),
-    q.type === "radar" && strip(RADII.map(m => chip(m < 1 ? milesText(m).replace(" mile", " mi") : m + " mi", q.miles === m, () => change({ miles: m }))), chip(RADII.includes(q.miles) ? "Other" : q.miles + " mi", !RADII.includes(q.miles), () => { draft.custom = true; render(); })),
+    q.type === "thermo" && h("div", { cls: "miles" }, SIZES[S.game.size].thermo.map(m => chip(shortMiles(m) + " mi", q.miles === m, () => { q.miles = m; if (q.planned || !q.to) { planEnd(q); showMove(q); } change({}); }))),
+    q.type === "radar" && h("div", { cls: "miles" }, RADII.map(m => chip(shortMiles(m) + " mi", q.miles === m, () => change({ miles: m }))), chip(RADII.includes(q.miles) ? "Other" : q.miles + " mi", !RADII.includes(q.miles), () => { draft.custom = true; render(); })),
     q.type === "radar" && draft.custom && h("input", { type: "number", inputmode: "decimal", min: .1, step: .1, value: q.miles, "aria-label": "Miles", onchange: e => +e.target.value > 0 && change({ miles: +e.target.value }) }),
     q.type === "tentacle" && tentacleReaches().length > 1 && strip(tentacleReaches().map(m => chip(m + " mi", q.miles === m, () => change({ miles: m, kind: firstTentacle(m), answer: undefined }, true)))),
     ["match", "measure", "tentacle"].includes(q.type) && strip(
@@ -579,7 +592,7 @@ function render() {
   body.scrollTop = keep;
   body.querySelectorAll(".strip").forEach(el => { const on = el.querySelector("[aria-pressed=true]"); if (on) el.scrollLeft = on.offsetLeft - el.clientWidth / 2 + on.offsetWidth / 2; });
 }
-const SNAPS = [28, .5, .86];
+const SNAPS = [28, .53, .86];
 let snap = 1;
 function snapTo(i) { snap = i; document.documentElement.style.setProperty("--sheet", i ? Math.round(SNAPS[i] * innerHeight) + "px" : SNAPS[0] + "px"); }
 function grabbing() {

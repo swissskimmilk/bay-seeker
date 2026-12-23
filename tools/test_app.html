@@ -1,4 +1,4 @@
-<!doctype html><title>running</title><pre id="log"></pre><iframe id="f" style="width:390px;height:800px;border:0"></iframe>
+<!doctype html><meta charset="utf-8"><title>running</title><pre id="log"></pre><iframe id="f" style="width:390px;height:800px;border:0"></iframe>
 <script>
 // Clicks through the real app. Served from the project root: /tools/test_app.html
 const f = document.querySelector("#f"), log = t => document.querySelector("#log").append(t + "\n"), zz = ms => new Promise(r => setTimeout(r, ms));
@@ -11,6 +11,8 @@ const ok = (name, cond, extra = "") => { log((cond ? "ok   " : "FAIL ") + name +
 const copied = async label => { let link; Object.defineProperty(W.navigator, "clipboard", { configurable: true, value: { writeText: async t => { link = t; } } }); W.navigator.share = undefined; tap(label); return until("link", () => link); };
 const decodeLink = async l => { const b = Uint8Array.from(atob(l.split("#g=")[1].replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)); return JSON.parse(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text()); };
 (async () => {
+  const part = new URLSearchParams(location.search).get("part"), run = n => !part || part === n;   // ?part=1, 2 or 3 to run them side by side
+  if (run("1")) {
   localStorage.removeItem("seeker");
   await open("../?admin");
   const boxes = [...D.querySelectorAll("#map canvas")].map(c => c.getBoundingClientRect()); ok("drawing lines up with the streets", boxes.length === 2 && ["left", "top", "width", "height"].every(k => Math.abs(boxes[0][k] - boxes[1][k]) < 1), boxes.map(b => b.top)); const five = left(); ok("five counties load", five > 8000 && five < 15000, five); tap("Everywhere"); const all = left(); ok("whole bay loads", all > 15000, all);
@@ -34,6 +36,9 @@ const decodeLink = async l => { const b = Uint8Array.from(atob(l.split("#g=")[1]
   ok("links carry no key", !/"key"/.test(JSON.stringify(await decodeLink(invite))) && !/"key"/.test(JSON.stringify(await decodeLink(game))));
   tap("Places"); tap("Aquarium"); await until("list", () => /in play/.test(text("#body"))); ok("places list", /2 in play/.test(text("#body")) && /Steinhart/.test(text("#body")));
   tap("Ask"); tap("Measuring"); await until("split", () => D.querySelector(".outcome")); tap("Aquarium"); await zz(300); ok("measuring splits", D.querySelectorAll(".outcome").length === 2);
+  }
+  if (run("2")) {
+  localStorage.removeItem("seeker"); await open("../");
   tap("Cards"); const deck = [...D.querySelectorAll(".deck article")], words = text("#body");
   ok("whole deck, with pictures and effects", deck.length === 32 && deck.every(a => a.querySelector(".art").children.length && a.querySelector("p").textContent.length > 20), deck.length);
   ok("every curse has its cost", D.querySelectorAll(".deck .cost").length === 24); ok("cards use this game's size", /For 1 hour, every door/.test(words) && /\+18/.test(words) && !/[{|}]|undefined/.test(words));
@@ -50,14 +55,22 @@ const decodeLink = async l => { const b = Uint8Array.from(atob(l.split("#g=")[1]
   { const B = D.querySelector("#body"), size = () => Math.round(D.querySelector("#sheet").offsetHeight / W.innerHeight * 100);
     const pull = async (a, b, ms = 25) => { const send = (type, y) => { const t = new W.Touch({ identifier: 1, target: B, clientX: 200, clientY: y }); B.dispatchEvent(new W.TouchEvent(type, { touches: type === "touchend" ? [] : [t], changedTouches: [t], bubbles: true, cancelable: true })); }; send("touchstart", a); for (let i = 1; i <= 6; i++) { await zz(ms); send("touchmove", a + (b - a) * i / 6); } if (ms > 20) await zz(120); send("touchend", b); await zz(350); };
     const grab = D.querySelector("#grab"), full = () => W.document.documentElement.style.setProperty("--sheet", Math.round(W.innerHeight * .86) + "px");
-    tap("Game"); full(); await zz(350); const a = size(); await pull(300, 580); const b = size(); ok("pulling down empty space shrinks the full panel", a === 86 && b === 50, [a, b]);
-    full(); await zz(350); await pull(300, 380, 8); ok("a flick is enough", size() === 50, size());
-    tap("Cards"); full(); await zz(350); B.scrollTop = 400; await pull(300, 580); ok("scrolled contents scroll instead", size() === 86, size()); B.scrollTop = 0; await pull(300, 580); ok("then pull from the top", size() === 50, size()); }
+    tap("Game"); full(); await zz(350); const a = size(); await pull(300, 580); const b = size(); ok("pulling down empty space shrinks the full panel", a === 86 && b === 53, [a, b]);
+    full(); await zz(350); await pull(300, 380, 8); ok("a flick is enough", size() === 53, size());
+    tap("Cards"); full(); await zz(350); B.scrollTop = 400; await pull(300, 580); ok("scrolled contents scroll instead", size() === 86, size()); B.scrollTop = 0; await pull(300, 580); ok("then pull from the top", size() === 53, size()); }
+  tap("Ask"); tap("Thermometer"); await until("split", () => D.querySelector(".outcome")); const dist = [...D.querySelectorAll(".miles .chip")].map(c => c.textContent).join(); ok("thermometer distances for a medium game", dist === "½ mi,3 mi,10 mi" && D.querySelectorAll(".outcome").length === 2 && /0\.5 mi from start/.test(text("#body")), dist);
+  tap("10 mi"); await zz(100); ok("a new distance moves the planned end", /10\.0 mi from start/.test(text("#body")) && /planned/.test(text("#body")) && D.querySelectorAll(".outcome").length === 2);
+  D.querySelector('[aria-label="End: pick on map"]').click(); await zz(900); tap("Cancel"); ok("answers fit above the button", D.querySelector(".outcome").getBoundingClientRect().bottom <= D.querySelector(".foot").getBoundingClientRect().top + 1); ok("cancel keeps the plan", /10\.0 mi from start/.test(text("#body")) && /planned/.test(text("#body")));
+  D.querySelector("[aria-label=Back]").click(); tap("Radar"); await until("split", () => D.querySelector(".outcome")); ok("every radar distance on screen", D.querySelectorAll(".miles .chip").length === 10 && D.querySelector(".miles").scrollWidth <= D.querySelector(".miles").clientWidth + 1); D.querySelector("[aria-label=Back]").click();
+  }
+  if (run("3")) {
+  localStorage.removeItem("seeker"); await open("../");
   tap("Lines"); ok("agencies", ["SMART", "Caltrain", "SamTrans"].every(a => D.querySelector("#body").textContent.includes(a)));
   tap("Game"); localStorage.removeItem("seeker"); await open("../"); tap("Ask"); tap("Measuring");      // every kind, whole Bay Area
   const kinds = [...D.querySelectorAll(".strip .chip")].map(c => c.textContent); let worst = 0, slow = "";
   for (const k of kinds) { const t = performance.now(); tap(k); await until(k, () => D.querySelectorAll(".outcome").length === 2); const ms = performance.now() - t; if (ms > worst) { worst = ms; slow = k; } await zz(30); }
   ok("every measuring option", worst < 5000, `slowest ${slow} ${Math.round(worst)}ms`);
+  }
   if (document.title !== "FAIL") document.title = "PASS"; log(document.title);
 })().catch(e => { log("FAIL " + e.stack); document.title = "FAIL"; });
 </script>
