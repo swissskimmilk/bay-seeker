@@ -101,7 +101,7 @@ body.picking #sheet, body.picking #tabs, body.picking #fabs { display: none; }
 .tile .art, .hero .art, .hero .ic, .face, .thumb { border-radius: calc(var(--r) - var(--p)); }
 .art { display: block; width: 100%; overflow: hidden; }
 .tile .art, .hero .art, .face .art, .thumb { background: color-mix(in srgb, var(--c) 80%, #fff); }
-#sheet { border-radius: 24px 24px 0 0; } #top { border-radius: 0 0 20px 20px; padding-inline: 20px; }
+#sheet { border-radius: 24px 24px 0 0; } #top { padding-inline: 16px; }
 #tabs button { border: 0; display: grid; justify-items: center; align-content: center; gap: 1px; font-size: 13.5px; line-height: 1.1; }
 #tabs svg { width: 46px; height: 30px; padding: 4px 0; border-radius: 15px; }
 #tabs button[aria-current=true] { color: var(--ink); } #tabs button[aria-current=true] svg { background: var(--sun); color: #1d2050; }
@@ -126,7 +126,7 @@ body.picking #sheet, body.picking #tabs, body.picking #fabs { display: none; }
 .deck { display: grid; gap: 12px; } .deck article { --r: 22px; background: var(--wash); padding-bottom: 8px; }
 .face { background: var(--c); color: var(--on); padding: var(--p); display: flex; align-items: center; margin-bottom: 10px; overflow: hidden; } .face b { flex: 1; min-width: 0; font-weight: 800; font-size: 20px; line-height: 1.1; padding: 3px 8px 0; } .face .art { width: 139px; height: 88px; flex: none; border-radius: calc(var(--r) - 2 * var(--p)); }
 .deck p { margin: 0 14px 8px; user-select: text; -webkit-user-select: text; } .cost b { font-weight: 800; }
-@media (min-width: 800px) { #top { border-radius: 0; } #sheet { border-radius: 0; } }
+@media (min-width: 800px) { #sheet { border-radius: 0; } }
 .acts { padding: 0 8px; } .acts:empty { display: none; } .deck article .btn { border-radius: calc(var(--r) - var(--p) - 2px); } .acts .pair, .acts .wide { margin-top: 4px; } .acts .pair .btn:only-child { grid-column: 1 / -1; }
 .deck article .btn:not(.main) { background: var(--raise); } .five { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; } .five .btn { padding-inline: 0; }
 .handbar { display: flex; align-items: center; gap: 22px; margin: 4px 0 12px; min-height: 46px; } .handbar b { display: block; font-size: 23px; font-weight: 800; line-height: 1.05; } .handbar small { color: var(--soft); font-size: 14px; } .handbar .btn { margin-left: auto; }
