@@ -164,16 +164,8 @@ def build(key, name, blob, color):
                          "some": [i for i, s in enumerate(order) if s not in main]})
         if not dirs:
             continue
-        lines, seen = [], set()
-        for sid, _ in shape_ids[g].most_common():
-            line = [(a, o) for _, a, o in sorted(pts.get(sid, []))]
-            if len(line) < 2:
-                continue
-            line = [[round(o, 5), round(a, 5)] for a, o in simplify(line, 4)]
-            sig = json.dumps(line)
-            if sig not in seen:
-                seen.add(sig)
-                lines.append(line)
+        raw = [[(a, o) for _, a, o in sorted(pts.get(sid, []))] for sid in shape_ids[g]]
+        lines = distinct([line for line in raw if len(line) > 1])
         r = rs[0]
         short = g if key == "bart" else r.get("route_short_name") or r.get("route_long_name") or g
         out_routes.append({"id": f"{key}:{g}", "short": short, "name": long_name(key, g, r),
@@ -234,14 +226,29 @@ def build_state(key, name, agency, prefix, color):
             continue
         longest = max(shapes[rid], key=len)
         at = lambda i: min(range(len(longest)), key=lambda k: (longest[k][0] - stops[i][1]) ** 2 + (.79 * (longest[k][1] - stops[i][2])) ** 2)
-        uniq = {json.dumps([[round(o, 5), round(a, 5)] for a, o in simplify(line, 4)]) for line in shapes[rid]}
         words = p["route_name"].split(" ", 1)
         short = words[0] if len(words[0]) <= 6 else p["route_name"]
         routes.append({"id": f"{key}:{rid}", "short": short, "name": words[1].strip(" -") if len(words) > 1 and short == words[0] else p["route_name"],
                        "color": "#" + color, "kind": kind(key, {"route_short_name": short, "route_type": str(p["route_type"]), "route_long_name": p["route_name"]}),
-                       "lines": sorted((json.loads(u) for u in uniq), key=len, reverse=True),
+                       "lines": distinct(shapes[rid]),
                        "dirs": [{"to": "", "stops": sorted(by_route[rid], key=at), "some": []}]})
     return finish(key, name, "state", stops, routes)
+
+
+def distinct(shapes):
+    """Longest first, leaving out any shape that runs within about 25 m of those kept."""
+    kx, ky, cell = 111320 * math.cos(math.radians(37.7)), 110990, 25
+    kept, cells = [], set()
+    for line in sorted(shapes, key=len, reverse=True):
+        walk = []
+        for (a1, o1), (a2, o2) in zip(line, line[1:]):
+            n = max(1, math.ceil(math.hypot((o2 - o1) * kx, (a2 - a1) * ky) / 12))
+            walk += [(round((o1 + (o2 - o1) * k / n) * kx / cell), round((a1 + (a2 - a1) * k / n) * ky / cell)) for k in range(n)]
+        if kept and all(p in cells for p in walk):
+            continue
+        cells.update((x + dx, y + dy) for x, y in walk for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+        kept.append([[round(o, 5), round(a, 5)] for a, o in simplify(line, 6)])
+    return kept
 
 
 def natural(s):

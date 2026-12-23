@@ -35,8 +35,10 @@ const S = Object.assign({ qs: [], hidden: {}, show: null, key: "" }, JSON.parse(
 S.game = { ...blankGame(), ...S.game };
 const save = () => { try { localStorage.seeker = JSON.stringify(S); } catch { toast("This phone would not save the game"); } };
 let map, me = null, tab = "ask", view = null, draft = null, picking = null, focus = null, tapped = null;
+let glyphs = [];   // every character any label needs, so the font is prepared once
 let lines = new Map(), stops = [], osm = {}, borders = {}, agencies = [];
 let shown = { kind: null, text: "", list: [], source: "", capped: false };
+let version = 0;   // goes up whenever what is left changes
 let base = [], region = [], alive = new Set(), losses = new Map();
 
 // ---------- data
@@ -57,6 +59,7 @@ async function loadData() {
     for (const s of mine) s.rail = s.lines.some(id => lines.get(id).kind === "rail");
     stops.push(...mine);
   }
+  glyphs = [...new Set([...stops.map(s => s.name), ...Object.values(osm).flat().map(p => p.name)].join(""))];
   osm.bart = stops.filter(s => s.agency === "bart").map(s => ({ id: "bart:" + s.name, name: s.name, at: s.at }));
 }
 const lineName = id => { const l = lines.get(id); return l ? `${l.agencyName} ${l.short}` : id; };
@@ -84,7 +87,13 @@ function newGameArea() {
   const play = inPlay();
   field = new Set(stops.filter(s => s.lines.some(l => play.has(l)) && contains(base, s.xy)));
 }
-function upTo(skip) {
+const upToCache = new Map();
+function upTo(skip = "") {
+  if (upToCache.version !== version) { upToCache.clear(); upToCache.version = version; }
+  if (!upToCache.has(skip)) upToCache.set(skip, workOut(skip));
+  return upToCache.get(skip);
+}
+function workOut(skip) {
   let area = base, set = field;
   const lost = new Map();
   for (const q of S.qs) {
@@ -97,6 +106,7 @@ function upTo(skip) {
   return { area, set, lost };
 }
 function recompute() {
+  version++;
   const r = upTo(); region = r.area; alive = r.set; losses = r.lost;
   save(); top(); draw();
 }
@@ -116,50 +126,74 @@ function outcomes(q) {
 }
 
 // ---------- map drawing
+// deck.gl only re-uploads a layer when its data array is a new one, so arrays are
+// kept until something they depend on changes. Rebuilding them on every pan is what
+// makes phones run out of memory.
+const kept = new Map();
+function keep(name, deps, make) {
+  const old = kept.get(name);
+  if (old && old.deps.length === deps.length && old.deps.every((d, i) => d === deps[i])) return old.value;
+  const value = make(); kept.set(name, { deps, value }); return value;
+}
+const drawn_ = new WeakMap(), drawable = area => { if (!drawn_.has(area)) drawn_.set(area, forMap(area)); return drawn_.get(area); };
+const RAIL_ZOOM = 10.3, BUS_ZOOM = 13;
+const FONT = { fontFamily: "Overpass, sans-serif", fontWeight: 600, outlineWidth: 4, outlineColor: [255, 255, 255, 255], fontSettings: { sdf: true }, getTextAnchor: "start" };
+
 function draw() {
   if (!map) return;
-  const L = [], show = showing(), focusLine = focus && lines.get(focus);
-  const poly = (id, area, fill, line, w = 2) => new deck.PolygonLayer({ id, data: forMap(area), getPolygon: d => d, getFillColor: fill, getLineColor: line || [0, 0, 0, 0], lineWidthUnits: "pixels", getLineWidth: w, stroked: !!line, filled: !!fill, updateTriggers: { getFillColor: String(fill), getLineColor: String(line) } });
-  const split = draft?.split?.out;
-  const world = [[-128, 32], [-116, 32], [-116, 43], [-128, 43], [-128, 32]];
-  const holes = forMap(split ? upTo(draft.q.id).area : region);
-  const paths = [...lines.values()].filter(l => focusLine ? l === focusLine : show.has(l.id)).flatMap(l => l.lines.map(p => ({ l, p })));
-  const thick = l => (l.kind === "rail" ? 5 : ["metro", "cable", "ferry"].includes(l.kind) ? 3.5 : 2.2) + (focusLine ? 2 : 0);
-  const pathProps = { data: paths, getPath: d => d.p, widthUnits: "pixels", jointRounded: true, capRounded: true, updateTriggers: { getWidth: focus } };
-  L.push(new deck.PathLayer({ ...pathProps, id: "casing", getColor: [255, 255, 255, 220], getWidth: d => thick(d.l) + 2 }));
-  L.push(new deck.PathLayer({ ...pathProps, id: "lines", getColor: d => rgb(d.l.color), getWidth: d => thick(d.l) }));
+  const L = [], zoom = map.zoom(), focusLine = focus && lines.get(focus), split = draft?.split?.out, q = draft?.q, picked = q?.answer;
+  const showKey = S.show ? S.show.join() : "", ink = rgb("#14171a");
+  const poly = (id, area, fill, line, w = 2) => new deck.PolygonLayer({ id, data: drawable(area), getPolygon: d => d, getFillColor: fill || [0, 0, 0, 0], getLineColor: line, lineWidthUnits: "pixels", getLineWidth: w, stroked: true, filled: !!fill, updateTriggers: { getFillColor: String(fill), getLineColor: String(line) } });
 
-  if (!focusLine) L.push(new deck.SolidPolygonLayer({ id: "ruled-out", data: [[world, ...holes.map(p => p[0])], ...holes.flatMap(p => p.slice(1).map(r => [r]))], getPolygon: d => d, getFillColor: [32, 42, 52, 135] }));
-  if (split) split.forEach((o, i) => { if (!draft.q.answer || draft.q.answer === o.id) L.push(poly("split" + i, o.area, rgb(o.color, 70), rgb(o.color), 2.5)); });
-  else L.push(poly("left", region, null, rgb("#14171a"), 2));
+  const paths = keep("paths", [focus, showKey], () => { const on = showing(); return [...lines.values()].filter(l => focusLine ? l === focusLine : on.has(l.id)).flatMap(l => l.lines.map(p => ({ l, p }))); });
+  const thick = l => (l.kind === "rail" ? 5 : l.kind === "bus" ? 2.2 : 3.2) + (focusLine ? 2 : 0);
+  L.push(new deck.PathLayer({ id: "lines", data: paths, getPath: d => d.p, widthUnits: "pixels", jointRounded: true, capRounded: true, getColor: d => rgb(d.l.color), getWidth: d => thick(d.l), updateTriggers: { getWidth: focus } }));
 
-  const only = focusLine && new Set(focusLine.dirs.flatMap(d => d.stops));
-  const dots = stops.filter(s => only ? only.has(s) : field.has(s) || s.lines.some(l => show.has(l)));
-  const big = s => s.rail || !!only, close = map.zoom() > 13.2;
-  const possible = s => split && draft.q.answer ? split.find(o => o.id === draft.q.answer)?.set.has(s) : alive.has(s);
-  L.push(new deck.ScatterplotLayer({ id: "stops", data: dots, pickable: true, getPosition: s => s.ll, radiusUnits: "meters", getRadius: s => big(s) ? 60 : 16,
-    radiusMinPixels: 1.1, radiusMaxPixels: 9, stroked: true, lineWidthUnits: "pixels", getLineWidth: s => big(s) ? 2 : close ? 1.2 : 0,
-    getFillColor: s => !possible(s) ? [150, 158, 165, 120] : big(s) || close ? [255, 255, 255] : [40, 60, 84, 170], getLineColor: s => possible(s) ? (big(s) || close ? rgb("#14171a") : [0, 0, 0, 0]) : [110, 118, 125, 120],
-    updateTriggers: { getFillColor: [close, alive, draft?.split, draft?.q.answer], getLineColor: [close, alive, draft?.split, draft?.q.answer], getLineWidth: [close, focus], getRadius: focus } }));
-  if (map.zoom() > 14.2 || only || map.zoom() > 11.5)
-    L.push(new deck.TextLayer({ id: "names", data: dots.filter(s => map.zoom() > 15.3 || s.rail || (only && map.zoom() > 13.5)), getPosition: s => s.ll, getText: s => s.name, getSize: s => s.rail ? 14 : 12,
-      fontFamily: "Overpass, sans-serif", fontWeight: 600, characterSet: "auto", getColor: rgb("#14171a"), outlineWidth: 4, outlineColor: [255, 255, 255, 255], fontSettings: { sdf: true }, getTextAnchor: "start", getPixelOffset: [9, 0] }));
+  const open = split ? upTo(q.id).area : region;
+  if (!focusLine) L.push(new deck.SolidPolygonLayer({ id: "ruled-out", getPolygon: d => d, getFillColor: [32, 42, 52, 135], data: keep("mask", [open], () => {
+    const world = [[-128, 32], [-116, 32], [-116, 43], [-128, 43], [-128, 32]], holes = drawable(open);
+    return [[world, ...holes.map(p => p[0])], ...holes.flatMap(p => p.slice(1).map(r => [r]))];
+  }) }));
+  if (split) split.forEach((o, i) => { if (!picked || picked === o.id) L.push(poly("split" + i, o.area, rgb(o.color, 70), rgb(o.color), 2.5)); });
+  else L.push(poly("left", region, null, ink));
 
-  const pins = draft?.q.places && !["line", "city", "county"].includes(draft.q.kind) ? draft.q.places : tab === "places" ? countable() : [];
-  L.push(new deck.ScatterplotLayer({ id: "places", data: pins, pickable: true, getPosition: p => [p.at[1], p.at[0]], radiusUnits: "pixels", getRadius: 7, stroked: true, lineWidthUnits: "pixels", getLineWidth: 2,
-    getFillColor: p => isHidden(p) ? [170, 176, 181] : rgb("#c2185b"), getLineColor: [255, 255, 255], updateTriggers: { getFillColor: JSON.stringify(S.hidden) } }));
-  if (pins.length && (pins.length < 12 || map.zoom() > (pins.length < 80 ? 11.8 : 13.5)))
-    L.push(new deck.TextLayer({ id: "place-names", data: pins, getPosition: p => [p.at[1], p.at[0]], getText: p => p.name, getSize: 12, fontFamily: "Overpass, sans-serif", fontWeight: 600, characterSet: "auto", getColor: rgb("#8a0f3f"), outlineWidth: 4, outlineColor: [255, 255, 255, 255], fontSettings: { sdf: true }, getTextAnchor: "start", getPixelOffset: [11, 0] }));
+  // stops: stations from a regional zoom, bus stops once streets are readable
+  const now = split && picked ? split.find(o => o.id === picked)?.set || alive : alive;
+  const stopLayer = (id, data, big, visible) => new deck.ScatterplotLayer({ id, data, visible, pickable: visible, getPosition: s => s.ll, radiusUnits: "pixels", getRadius: big ? 5 : 3.5, stroked: true, lineWidthUnits: "pixels", getLineWidth: big ? 2 : 1.3,
+    getFillColor: s => now.has(s) ? [255, 255, 255] : [165, 172, 178, 170], getLineColor: s => now.has(s) ? ink : [120, 128, 134, 170], updateTriggers: { getFillColor: now, getLineColor: now } });
+  let labels = [];
+  if (focusLine) {
+    const own = keep("own", [focus], () => [...new Set(focusLine.dirs.flatMap(d => d.stops))]);
+    L.push(stopLayer("stops-line", own, true, true));
+    if (zoom > 13.5) labels = own;
+  } else {
+    const all = keep("stops", [field, showKey], () => { const on = showing(), l = stops.filter(s => field.has(s) || s.lines.some(x => on.has(x))); return { rail: l.filter(s => s.rail), bus: l.filter(s => !s.rail) }; });
+    L.push(stopLayer("stops-bus", all.bus, false, zoom >= BUS_ZOOM), stopLayer("stops-rail", all.rail, true, zoom >= RAIL_ZOOM));
+    labels = zoom > 15.5 ? [...all.rail, ...all.bus] : zoom > 12 ? all.rail : [];
+  }
+  const [s0, w0, n0, e0] = map.bounds(), inView = at => at[0] > s0 && at[0] < n0 && at[1] > w0 && at[1] < e0;
+  const nameLayer = (id, data, color) => new deck.TextLayer({ ...FONT, id, data, characterSet: glyphs, getPosition: p => [p.at[1], p.at[0]], getText: p => p.name, getSize: 13, getColor: color, getPixelOffset: [10, 0] });
+  labels = labels.filter(s => inView(s.at)).slice(0, 120);
+  if (labels.length) L.push(nameLayer("names", labels, ink));
 
-  if (tapped?.ll && field.has(tapped)) L.push(poly("zone", circle(tapped.at, zoneKm(), 90), rgb("#1f6fe5", 40), rgb("#1f6fe5"), 2));
-  const marks = [];
-  const q = draft?.q;
-  if (q?.at) marks.push({ at: q.at, c: "#14171a" }); if (q?.to) marks.push({ at: q.to, c: "#d1495b" });
-  if (q?.at && q.to) L.push(new deck.PathLayer({ id: "move", data: [[q.at, q.to]], getPath: d => d.map(p => [p[1], p[0]]), widthUnits: "pixels", getWidth: 3, getColor: rgb("#14171a") }));
-  const drawn = picking?.points || (q?.type === "area" ? q.points : null);
-  if (drawn?.length) {
-    marks.push(...drawn.map(at => ({ at, c: "#1f6fe5" })));
-    if (drawn.length > 1) L.push(new deck.PathLayer({ id: "sketch", data: [[...drawn, drawn[0]]], getPath: d => d.map(p => [p[1], p[0]]), widthUnits: "pixels", getWidth: 3, getColor: rgb("#1f6fe5") }));
+  const pins = q?.places && !["line", "city", "county"].includes(q.kind) ? q.places : tab === "places" ? keep("pins", [shown.list, base], countable) : [];
+  if (pins.length) {
+    const hiddenKey = JSON.stringify(S.hidden), size = pins.length > 400 && zoom < 12 ? 3 : 7;
+    L.push(new deck.ScatterplotLayer({ id: "places", data: pins, pickable: true, getPosition: p => [p.at[1], p.at[0]], radiusUnits: "pixels", getRadius: size, stroked: size > 3, lineWidthUnits: "pixels", getLineWidth: 2,
+      getFillColor: p => isHidden(p) ? [170, 176, 181] : rgb("#c2185b"), getLineColor: [255, 255, 255], updateTriggers: { getFillColor: hiddenKey, getRadius: size } }));
+    const near = pins.filter(p => inView(p.at));
+    if (near.length <= 14) L.push(nameLayer("place-names", near, rgb("#8a0f3f")));
+  }
+  if (tapped?.ll && field.has(tapped)) L.push(poly("zone", keep("zone", [tapped, S.game.size], () => circle(tapped.at, zoneKm(), 90)), rgb("#1f6fe5", 40), rgb("#1f6fe5")));
+
+  const marks = [], lonlat = d => d.map(p => [p[1], p[0]]), blue = rgb("#1f6fe5");
+  if (q?.at) marks.push({ at: q.at, c: "#14171a" });
+  if (q?.to) marks.push({ at: q.to, c: "#d1495b" });
+  if (q?.at && q.to) L.push(new deck.PathLayer({ id: "move", data: [[q.at, q.to]], getPath: lonlat, widthUnits: "pixels", getWidth: 3, getColor: ink }));
+  const corners = picking?.points || (q?.type === "area" ? q.points : null);
+  if (corners?.length) {
+    marks.push(...corners.map(at => ({ at, c: "#1f6fe5" })));
+    if (corners.length > 1) L.push(new deck.PathLayer({ id: "sketch", data: [[...corners, corners[0]]], getPath: lonlat, widthUnits: "pixels", getWidth: 3, getColor: blue }));
   }
   if (me) marks.push({ at: me, c: "#1f6fe5", me: true });
   L.push(new deck.ScatterplotLayer({ id: "marks", data: marks, getPosition: m => [m.at[1], m.at[0]], radiusUnits: "pixels", getRadius: m => m.me ? 8 : 6, getFillColor: m => rgb(m.c), stroked: true, lineWidthUnits: "pixels", getLineWidth: 3, getLineColor: [255, 255, 255] }));
@@ -194,10 +228,10 @@ function pickBar() {
   const p = picking; if (!p) return;
   const split = draft?.split && !p.points;
   $("#pick").replaceChildren(...[h("h2", {}, p.title),
-    p.points ? h("p", { cls: "soft" }, p.points.length < 3 ? "Move the map and add a corner under the circle. Three or more corners make an area." : `${p.points.length} corners`) : h("p", { cls: "soft" }, "Move the map under the circle."),
+    p.points ? h("p", { cls: "soft" }, `${p.points.length} ${p.points.length === 1 ? "corner" : "corners"}, 3 or more needed`) : null,
     split && splitBar(draft.split),
     split && h("p", {}, draft.split.out.slice(0, 4).map(o => `${o.label}: ${o.count.toLocaleString()}`).join(" · ")),
-    p.points && h("div", { cls: "pair" }, btn("Undo corner", () => { p.points.pop(); pickBar(); draw(); }), btn("Add corner", () => { p.points.push(map.center()); pickBar(); draw(); }, "sun")),
+    p.points && h("div", { cls: "pair" }, btn("Undo", () => { p.points.pop(); pickBar(); draw(); }), btn("Add corner", () => { p.points.push(map.center()); pickBar(); draw(); }, "sun")),
     h("div", { cls: "pair" }, btn("Cancel", () => endPick(false)), h("button", { cls: "btn main", disabled: p.points && p.points.length < 3, onclick: () => endPick(true) }, p.points ? "Use this area" : "Use this point"))].filter(Boolean));
 }
 
@@ -282,46 +316,49 @@ function remove(id) {
 const minsFor = q => q.type === "photo" && S.game.size === "large" ? 20 : TYPES[q.type].mins;
 const clock = q => { const s = Math.round((q.askedAt + minsFor(q) * 6e4 - Date.now()) / 1000), a = Math.abs(s); return (s < 0 ? "Over by " : "") + `${Math.floor(a / 60)}:${String(a % 60).padStart(2, "0")}`; };
 
+const ICONS = {
+  me: '<circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>', fit: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
+  pin: '<path d="M12 21s-7-6.4-7-11.5a7 7 0 0 1 14 0C19 14.6 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.3"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', back: '<path d="M15 5l-7 7 7 7"/>',
+};
+function icon(name) { const t = document.createElement("template"); t.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`; return t.content.firstChild; }
+const iconBtn = (name, label, onclick, cls = "") => h("button", { cls: "ic " + cls, "aria-label": label, onclick }, icon(name));
+const strip = (...kids) => h("div", { cls: "strip" }, kids);
+const fold = (title, ...kids) => h("details", {}, h("summary", {}, title), kids);
+
 function pointRow(label, field_) {
   const q = draft.q;
   const set = p => { q[field_] = p; resplit(); };
-  return h("div", { cls: "point" }, h("span", {}, label, q[field_] && h("small", { cls: "soft", style: "display:block" }, near(q[field_]))),
-    btn("My location", () => locate(p => { set(p); render(); map.go(p, Math.max(12, map.zoom()), pad()); })),
-    btn("Pick", () => { const old = q[field_]; pickPoint(label, old || q.at, p => { set(p); pickBar(); }, set); picking.onCancel = () => set(old); }));
+  return h("div", { cls: "point" }, h("span", {}, h("b", {}, label), h("small", {}, q[field_] ? near(q[field_]) : "Not set")),
+    iconBtn("me", label + ": my location", () => locate(p => { set(p); render(); map.go(p, Math.max(12, map.zoom()), pad()); }), "fill"),
+    iconBtn("pin", label + ": pick on map", () => { const old = q[field_]; pickPoint(label, old || q.at, p => { set(p); pickBar(); }, set); picking.onCancel = () => set(old); }, "fill"));
 }
 function near(at) { let b, d = 1e9; for (const s of stops) { const k = distance(at, s.at); if (k < d) { d = k; b = s; } } return b ? `${(d / MILE).toFixed(1)} mi from ${b.name}` : ""; }
 
 function draftView() {
   const { q, split, busy, error } = draft, t = TYPES[q.type];
   const kinds = (q.type === "tentacle" ? TENTACLE_KINDS[q.miles].map(kindOf) : PLACE_KINDS).filter(listed);
-  const saved = S.qs.some(x => x.id === q.id);
-  const n = q.at && q.places && nearest(q.at, q.places);
+  const saved = S.qs.some(x => x.id === q.id), n = q.at && q.places && nearest(q.at, q.places), b = (q.kind === "city" || q.kind === "county") && borderAt(borders[q.kind], q.at);
+  const kindChip = (id, label) => chip(label, q.kind === id, () => change({ kind: id, answer: undefined }, true));
   return [
-    h("div", { cls: "head" }, h("button", { cls: "back", "aria-label": "Back", onclick: () => { draft = null; view = null; render(); draw(); } }, "‹"), h("h2", {}, t.label), h("span", { cls: "soft" }, t.cost)),
-    h("p", { cls: "soft" }, t.ask),
-    split && [splitBar(split), h("div", { cls: split.out.length === 2 ? "pair" : "" }, split.out.map(o => h("button", { cls: "outcome", "aria-pressed": String(q.answer === o.id), onclick: () => change({ answer: q.answer === o.id ? undefined : o.id }) },
-      h("i", { style: "background:" + o.color }), h("span", {}, o.label), h("b", {}, o.count.toLocaleString(), h("small", {}, `${Math.round(100 * o.count / (split.total || 1))}%`))))),
-      h("p", { cls: "soft" }, "Stops left under each answer. Tap one to see it alone. A stop on the edge can count in both.")],
-    q.type === "radar" && h("div", { cls: "chips" }, RADII.map(m => chip(milesText(m), q.miles === m, () => change({ miles: m }))),
-      chip(RADII.includes(q.miles) ? "Choose" : milesText(q.miles), !RADII.includes(q.miles), () => { draft.custom = true; render(); })),
-    q.type === "radar" && draft.custom && h("input", { type: "number", min: .1, step: .1, value: q.miles, "aria-label": "Miles", onchange: e => +e.target.value > 0 && change({ miles: +e.target.value }) }),
-    q.type === "tentacle" && tentacleReaches().length > 1 && h("div", { cls: "chips" }, tentacleReaches().map(m => chip(milesText(m) + " reach", q.miles === m, () => change({ miles: m, kind: firstTentacle(m), answer: undefined }, true)))),
-    (q.type === "match" || q.type === "measure" || q.type === "tentacle") && h("div", { cls: "chips" },
-      q.type === "match" && [["line", "Transit line"], ["city", "City"], ["county", "County"]].map(([id, l]) => chip(l, q.kind === id, () => change({ kind: id, answer: undefined }, true))),
-      q.type === "measure" && chip("BART station", q.kind === "bart", () => change({ kind: "bart", answer: undefined }, true)),
-      kinds.map(k => chip(k.label, q.kind === k.id, () => change({ kind: k.id, answer: undefined }, true)))),
+    h("div", { cls: "head" }, iconBtn("back", "Back", () => { draft = null; view = null; render(); draw(); }), h("h2", {}, t.label), h("span", { cls: "soft" }, t.cost), saved && btn("Remove", () => remove(q.id), "bad small")),
+    q.type === "radar" && strip(RADII.map(m => chip(m < 1 ? milesText(m).replace(" mile", " mi") : m + " mi", q.miles === m, () => change({ miles: m }))), chip(RADII.includes(q.miles) ? "Other" : q.miles + " mi", !RADII.includes(q.miles), () => { draft.custom = true; render(); })),
+    q.type === "radar" && draft.custom && h("input", { type: "number", inputmode: "decimal", min: .1, step: .1, value: q.miles, "aria-label": "Miles", onchange: e => +e.target.value > 0 && change({ miles: +e.target.value }) }),
+    q.type === "tentacle" && tentacleReaches().length > 1 && strip(tentacleReaches().map(m => chip(m + " mi", q.miles === m, () => change({ miles: m, kind: firstTentacle(m), answer: undefined }, true)))),
+    ["match", "measure", "tentacle"].includes(q.type) && strip(
+      q.type === "match" && [["line", "Transit line"], ["city", "City"], ["county", "County"]].map(([id, l]) => kindChip(id, l)),
+      q.type === "measure" && kindChip("bart", "BART station"), kinds.map(k => kindChip(k.id, k.label))),
     q.kind === "line" && linePicker(),
     q.type === "photo" && h("div", { cls: "chips" }, PHOTOS.map(p => chip(p, q.note === p, () => change({ note: p })))),
-    q.type === "area" && [h("input", { type: "text", placeholder: "What was the question?", value: q.note, oninput: e => { q.note = e.target.value; } }),
-      btn(q.points.length ? "Redraw the area" : "Draw the area", () => drawShape(q.points, p => change({ points: p })), "wide")],
-    q.at && q.kind !== "line" && pointRow(q.type === "thermo" ? "Start" : "Seekers at", "at"),
+    q.type === "area" && [h("input", { type: "text", placeholder: "Question", value: q.note, oninput: e => { q.note = e.target.value; } }), btn(q.points.length ? "Redraw area" : "Draw area", () => drawShape(q.points, p => change({ points: p })), "wide")],
+    q.at && q.kind !== "line" && pointRow(q.type === "thermo" ? "Start" : "Seekers", "at"),
     q.type === "thermo" && pointRow("End", "to"),
-    busy && h("p", {}, "Loading places…"), error && h("p", { cls: "bad" }, error),
-    n && q.type !== "tentacle" && h("p", {}, `Your nearest: ${n.place.name}, ${(n.km / MILE).toFixed(1)} mi`),
-    (q.kind === "city" || q.kind === "county") && h("p", {}, borderAt(borders[q.kind], q.at) ? `You are in ${borderAt(borders[q.kind], q.at).name}` : `That point is not in a ${q.kind}.`),
-    q.type === "photo" ? h("div", { cls: "pair" }, btn("Waiting for it", () => commit(false)), btn("Got the photo", () => { q.answer = "done"; commit(true); }, "main"))
-      : (split || q.answer) && (q.answer ? btn(`Save answer: ${answerText(q)}`, () => commit(true), "sun wide") : !saved && t.mins && btn("Ask it, answer later", () => commit(false), "main wide")),
-    saved && btn("Remove question", () => remove(q.id), "bad wide"),
+    busy && h("p", { cls: "soft" }, "Loading…"), error && h("p", { cls: "bad" }, error),
+    n && q.type !== "tentacle" && h("p", { cls: "soft" }, `Nearest: ${n.place.name}, ${(n.km / MILE).toFixed(1)} mi`),
+    (q.kind === "city" || q.kind === "county") && h("p", { cls: "soft" }, b ? b.name : `Not in a ${q.kind}`),
+    split && [splitBar(split), h("div", { cls: split.out.length === 2 ? "pair" : "" }, split.out.map(o => h("button", { cls: "outcome", "aria-pressed": String(q.answer === o.id), onclick: () => change({ answer: q.answer === o.id ? undefined : o.id }) },
+      h("i", { style: "background:" + o.color }), h("span", {}, o.label), h("b", {}, o.count.toLocaleString(), h("small", {}, `${Math.round(100 * o.count / (split.total || 1))}%`)))))],
+    h("div", { cls: "foot" }, q.type === "photo" ? h("div", { cls: "pair" }, btn("Waiting", () => commit(false)), btn("Got it", () => { q.answer = "done"; commit(true); }, "main"))
+      : q.answer ? btn("Save answer", () => commit(true), "sun wide") : split && !saved && t.mins > 0 && btn("Ask, answer later", () => commit(false), "main wide")),
   ];
 }
 function linePicker() {
@@ -332,15 +369,13 @@ function linePicker() {
 
 function askTab() {
   return [
-    h("h2", {}, "Try a question"), h("p", { cls: "soft" }, "See how it would split the map. Nothing is recorded until you ask it."),
-    h("div", { cls: "types" }, Object.entries(TYPES).filter(([id]) => id !== "tentacle" || tentacleReaches().length).map(([id, t]) => h("button", { onclick: () => newDraft(id) }, h("b", {}, t.label), h("small", {}, t.cost || "Anything else")))),
-    h("h3", {}, S.qs.length ? `Asked (${S.qs.length})` : "Asked"),
-    !S.qs.length && h("p", { cls: "soft" }, "Questions you ask will be listed here."),
+    h("div", { cls: "types" }, Object.entries(TYPES).filter(([id]) => id !== "tentacle" || tentacleReaches().length).map(([id, t]) => h("button", { onclick: () => newDraft(id) }, h("b", {}, id === "area" ? "Custom" : t.label), h("small", {}, t.cost || "Draw an area")))),
+    S.qs.length > 0 && h("h3", {}, `Asked (${S.qs.length})`),
     S.qs.map(q => h("div", { cls: "row" + (q.off ? " off" : "") },
       h("button", { cls: "grow", onclick: () => openDraft(q) }, h("b", {}, describe(q, lineName)),
-        h("small", {}, q.answer ? answerText(q) + (losses.get(q.id) ? `, ruled out ${losses.get(q.id).toLocaleString()} stops` : "") : h("span", { "data-clock": q.id }, clock(q)))),
+        h("small", {}, q.answer ? answerText(q) + (losses.get(q.id) ? `, −${losses.get(q.id).toLocaleString()} stops` : "") : h("span", { "data-clock": q.id }, clock(q)))),
       q.answer && q.type !== "photo" && toggle(!q.off, () => { q.off = !q.off; recompute(); render(); }, "Apply this question"),
-      h("button", { cls: "back", style: "margin:0", "aria-label": "Remove question", onclick: () => remove(q.id) }, "×"))),
+      iconBtn("close", "Remove question", () => remove(q.id)))),
   ];
 }
 
@@ -349,13 +384,18 @@ const KIND_NAMES = { rail: "", metro: "light rail", cable: "cable cars", ferry: 
 const groupLines = (a, k) => [...lines.values()].filter(l => l.agency === a && l.kind === k);
 const badge = l => h("span", { cls: "badge" + (l.agency === "bart" ? " dot" : ""), style: `background:${l.color};color:${inkOn(l.color)}` }, l.agency === "bart" ? l.short[0] : l.short);
 let filter = "";
+const openRegions = new Set();
 function lineGroups(set, put) {
-  return [...new Set(agencies.map(a => a.region))].map(region => [h("h3", {}, region), agencies.filter(a => a.region === region).map(a =>
-    [...new Set(a.routes.map(l => l.kind))].map(k => {
+  return [...new Set(agencies.map(a => a.region))].map(region => {
+    const box = fold(region, agencies.filter(a => a.region === region).map(a => [...new Set(a.routes.map(l => l.kind))].map(k => {
       const ls = groupLines(a.key, k), n = ls.filter(l => set.has(l.id)).length, label = `${a.name} ${k === "shuttle" ? "" : KIND_NAMES[k]}`.trim();
-      return h("div", { cls: "row" }, h("div", { cls: "grow" }, h("b", {}, label), h("small", {}, `${n} of ${ls.length} lines` + (k === "shuttle" ? ", free shuttle" : ""))),
+      return h("div", { cls: "row" }, h("div", { cls: "grow" }, label, h("small", {}, `${n} of ${ls.length}`)),
         toggle(n === ls.length, () => { ls.forEach(l => n === ls.length ? set.delete(l.id) : set.add(l.id)); put([...set]); }, label));
-    }))]);
+    })));
+    box.open = openRegions.has(region);
+    box.ontoggle = () => box.open ? openRegions.add(region) : openRegions.delete(region);
+    return box;
+  });
 }
 function linesTab() {
   if (view === "line") return lineView();
@@ -364,55 +404,59 @@ function linesTab() {
   const list = h("div", {});
   const fill = () => {
     const f = filter.trim().toLowerCase();
-    list.replaceChildren(...[...lines.values()].filter(l => !f || l.short.toLowerCase().startsWith(f) || l.name.toLowerCase().includes(f)).map(l => h("div", { cls: "row" },
+    if (!f) return list.replaceChildren(...lineGroups(set, put));
+    list.replaceChildren(...[...lines.values()].filter(l => l.short.toLowerCase().startsWith(f) || l.name.toLowerCase().includes(f) || l.agencyName.toLowerCase().includes(f)).slice(0, 40).map(l => h("div", { cls: "row" },
       h("button", { cls: "grow", style: "display:flex;gap:11px;align-items:center", onclick: () => openLine(l.id) }, badge(l), h("span", {}, l.name, h("small", {}, l.agencyName))),
       toggle(set.has(l.id), () => { set.has(l.id) ? set.delete(l.id) : set.add(l.id); put([...set]); }, "Show " + lineName(l.id)))));
   };
   fill();
-  return [h("h2", {}, "Lines on the map"), lineGroups(set, put), h("h3", {}, "All lines"),
-    h("input", { type: "search", placeholder: "Line number or name", value: filter, oninput: e => { filter = e.target.value; fill(); } }), list];
+  return [h("input", { type: "search", placeholder: "Find a line or agency", "aria-label": "Find a line or agency", value: filter, oninput: e => { filter = e.target.value; fill(); } }), list];
 }
 function openLine(id) { focus = id; dir = 0; view = "line"; tab = "lines"; tapped = null; render(); draw(); const p = lines.get(id).lines.flat(); if (p.length) map.fit([Math.min(...p.map(x => x[1])), Math.min(...p.map(x => x[0])), Math.max(...p.map(x => x[1])), Math.max(...p.map(x => x[0]))], pad()); }
-const backTo = () => h("button", { cls: "back", "aria-label": "Back", onclick: () => { view = null; focus = null; tapped = null; render(); draw(); } }, "‹");
+const backTo = () => iconBtn("back", "Back", () => { view = null; focus = null; tapped = null; render(); draw(); });
 let dir = 0;
 function lineView() {
   const l = lines.get(focus), d = l.dirs[dir] || l.dirs[0];
   return [h("div", { cls: "head" }, backTo(), badge(l), h("h2", {}, l.name)),
-    l.dirs.length > 1 && h("div", { cls: "chips" }, l.dirs.map((x, i) => chip("To " + x.to, x === d, () => { dir = i; render(); }))),
-    h("p", { cls: "soft" }, `${d.stops.length} stops. Crossed out means ruled out.${d.some.size ? " * is served by some trips only." : ""}`),
+    l.dirs.length > 1 && h("div", { cls: "chips" }, l.dirs.map((x, i) => chip(x.to, x === d, () => { dir = i; render(); }))),
+    d.some.size > 0 && h("p", { cls: "soft" }, "* some trips only"),
     h("ul", { cls: "stops", style: "--line:" + l.color }, d.stops.map((s, i) => h("li", {}, h("button", { cls: field.has(s) && !alive.has(s) ? "gone" : "", onclick: () => openStop(s, true) }, s.name + (d.some.has(i) ? " *" : "")))))];
 }
 function openStop(s, go) { tapped = s; view = "stop"; tab = "lines"; render(); draw(); if (go) map.go(s.at, 15.5, pad()); }
 function stopView() {
   const s = tapped;
-  return [h("div", { cls: "head" }, h("button", { cls: "back", "aria-label": "Back", onclick: () => { view = focus ? "line" : null; tapped = null; render(); draw(); } }, "‹"), h("h2", {}, s.name)),
-    h("p", {}, !field.has(s) ? "Not a hiding stop in this game." : alive.has(s) ? `Still possible. The ring is its ${milesText(SIZES[S.game.size].zone)} hiding zone.` : "Ruled out."),
-    h("h3", {}, "Lines here"), s.lines.map(id => { const l = lines.get(id); return h("button", { cls: "row", onclick: () => openLine(id) }, badge(l), h("span", { cls: "grow" }, l.name, h("small", {}, l.agencyName))); })];
+  return [h("div", { cls: "head" }, iconBtn("back", "Back", () => { view = focus ? "line" : null; tapped = null; render(); draw(); }), h("h2", {}, s.name)),
+    h("p", {}, !field.has(s) ? "Not in this game" : alive.has(s) ? "Still possible" : "Ruled out"),
+    s.lines.map(id => { const l = lines.get(id); return h("button", { cls: "row", onclick: () => openLine(id) }, badge(l), h("span", { cls: "grow" }, l.name, h("small", {}, l.agencyName))); })];
 }
 
 // ---------- places tab
+let placeFilter = "";
 function placesTab() {
-  const list = countable().sort((a, b) => a.name.localeCompare(b.name)), at = map ? map.center() : [37.8, -122.3];
+  const list = countable().sort((a, b) => a.name.localeCompare(b.name)), google = googleOn(), rows = h("div", {});
   const go = e => { e.preventDefault(); const t = e.target.elements.q.value.trim(); if (t) loadPlaces(PLACE_KINDS.find(k => k.search === t.toLowerCase())?.id || t.toLowerCase(), t); };
-  const google = googleOn(), missing = PLACE_KINDS.filter(k => !listed(k)).map(k => k.label.toLowerCase());
-  return [h("h2", {}, "Places"),
+  const fill = () => {
+    const f = placeFilter.toLowerCase(), hits = list.filter(p => p.name.toLowerCase().includes(f));
+    rows.replaceChildren(...hits.slice(0, 50).map(p => h("div", { cls: "row" + (isHidden(p) ? " off" : "") },
+      h("button", { cls: "grow", onclick: () => map.go(p.at, 14, pad()) }, p.name, p.reviews != null && h("small", {}, [p.type, `${p.rating ?? "–"} stars`, `${p.reviews.toLocaleString()} reviews`].filter(Boolean).join(", "))),
+      h("a", { href: mapsPlace(p), target: "_blank", rel: "noopener", cls: "link" }, "Google"),
+      toggle(!isHidden(p), () => { const v = S.hidden[shown.kind] ||= []; const i = v.indexOf(p.id); i < 0 ? v.push(p.id) : v.splice(i, 1); save(); render(); draw(); }, "Count " + p.name))),
+      hits.length > 50 ? h("p", { cls: "soft" }, `${(hits.length - 50).toLocaleString()} more`) : "");
+  };
+  fill();
+  return [
     google && h("form", { onsubmit: go }, h("input", { name: "q", type: "search", placeholder: "Search Google Maps", value: shown.text })),
-    h("div", { cls: "chips" }, PLACE_KINDS.filter(listed).map(k => chip(k.label, shown.kind === k.id, () => loadPlaces(k.id, k.search)))),
-    !google && h("p", { cls: "soft" }, "From OpenStreetMap, so check against Google Maps before you play and switch off anything that should not count."),
-    missing.length > 0 && h("p", { cls: "soft" }, `No list yet for: ${missing.join(", ")}.`),
-    shown.busy && h("p", {}, "Searching…"), shown.error && h("p", { cls: "bad" }, shown.error),
+    strip(PLACE_KINDS.filter(listed).map(k => chip(k.label, shown.kind === k.id, () => { placeFilter = ""; loadPlaces(k.id, k.search); }))),
+    shown.busy && h("p", { cls: "soft" }, "Loading…"), shown.error && h("p", { cls: "bad" }, shown.error),
     shown.kind && !shown.busy && !shown.error && [
-      h("p", {}, `${list.length} in the game map` + (shown.source === "google" ? " with 5 or more reviews" : "") + (shown.capped ? ". There are more than Google will list, so some are missing." : "")),
-      h("a", { cls: "btn wide", target: "_blank", rel: "noopener", href: mapsSearch(shown.text, at, map.zoom()) }, "Compare in Google Maps"),
-      list.map(p => h("div", { cls: "row" + (isHidden(p) ? " off" : "") },
-        h("button", { cls: "grow", onclick: () => map.go(p.at, 14, pad()) }, p.name, h("small", {}, p.reviews != null ? [p.type, `${p.rating ?? "–"} stars`, `${p.reviews.toLocaleString()} reviews`].filter(Boolean).join(", ") : "OpenStreetMap")),
-        h("a", { href: mapsPlace(p), target: "_blank", rel: "noopener", cls: "soft", style: "padding:14px 4px" }, "Open"),
-        toggle(!isHidden(p), () => { const v = S.hidden[shown.kind] ||= []; const i = v.indexOf(p.id); i < 0 ? v.push(p.id) : v.splice(i, 1); save(); render(); draw(); }, "Count " + p.name)))],
+      h("div", { cls: "head" }, h("h2", {}, `${list.length.toLocaleString()} in play`), h("a", { cls: "link", target: "_blank", rel: "noopener", href: mapsSearch(shown.text, visibleCenter(), map.zoom()) }, "Compare on Google")),
+      list.length > 12 && h("input", { type: "search", placeholder: "Filter", "aria-label": "Filter places", value: placeFilter, oninput: e => { placeFilter = e.target.value; fill(); } }), rows],
   ];
 }
 
 // ---------- game tab, admin, sharing
 const old = a => /^\d{8}$/.test(a.through) && a.through < new Date().toISOString().slice(0, 10).replace(/-/g, "");
+const MUNI_NOTICE = "Muni data: Reproduced with permission granted by the City and County of San Francisco. The information has been provided by means of a nonexclusive, limited, and revocable license granted by the City and County of San Francisco. The City and County of San Francisco does not guarantee the accuracy, adequacy, completeness or usefulness of any information. The City and County of San Francisco provides this information \"as is,\" without warranty of any kind, express or implied, including but not limited to warranties of merchantability or fitness for a particular purpose, and assumes no responsibility for anyone's use of the information.";
 const BAY = ["Alameda", "Contra Costa", "Marin", "Napa", "San Francisco", "San Mateo", "Santa Clara", "Solano", "Sonoma"];
 const areaText = g => g.area === "cities" ? (g.cities.length ? g.cities.join(", ") : "No cities chosen yet") : g.area === "counties" ? (g.counties.length ? g.counties.map(c => c + " County").join(", ") : "No counties chosen yet") : g.area === "draw" ? "A drawn area" : "The whole Bay Area";
 const setGame = patch => { Object.assign(S.game, patch); newGameArea(); recompute(); render(); };
@@ -420,22 +464,16 @@ let cityFilter = "";
 function gameTab() {
   const g = S.game, s = SIZES[g.size];
   return [
-    h("h2", {}, ADMIN ? "Set up the game" : g.name),
-    ADMIN ? adminView(g) : h("p", {}, `${areaText(g)}. ${s.label} game, ${milesText(s.zone)} hiding zones, ${field.size.toLocaleString()} hiding stops.`),
-    h("h3", {}, ADMIN ? "Invite" : "Share with other seekers"),
-    h("p", { cls: "soft" }, ADMIN ? "Friends who open the invite get this map and these lines, ready to play." : "Sends the map and every question so far. It is a copy, so share again after new answers."),
-    ADMIN && btn("Copy invite link", () => share(true), "main wide"),
-    ADMIN && h("p", { cls: "soft", style: "margin-top:12px" }, "Playing too? The game link also carries every question so far."),
-    btn("Copy game link", () => share(false), ADMIN ? "wide" : "main wide"),
-    h("h3", {}, "Google Maps key (optional)"),
-    h("p", { cls: "soft" }, S.key && map?.kind === "google" ? "Google Maps is on." : S.key ? "Google refused this key. Check that it allows this website and that both APIs are on, then paste it again." : "Have your own key? Paste it to use Google's map and place searches. It stays on this phone and is never put in links."),
-    h("input", { type: "password", autocomplete: "off", placeholder: "Paste a key", value: S.key, "aria-label": "Google Maps key", onchange: e => { S.key = e.target.value.trim(); S.badKey = null; save(); location.reload(); } }),
-    h("h3", {}, "Start over"), btn("Clear all questions", () => { const old = S.qs; S.qs = []; recompute(); render(); toast(`Cleared ${old.length} questions`); }, "bad wide"),
-    h("h3", {}, "About the data"),
-    h("p", { cls: "soft" }, "Lines and stops are from each agency's published schedule. " + agencies.filter(a => a.through === "state").map(a => a.name).join(", ") + " come from Caltrans's statewide transit dataset (CC BY)."),
-    agencies.some(old) && h("p", { cls: "bad" }, "Past their end date, so check for changes: " + agencies.filter(old).map(a => a.name).join(", ") + "."),
-    h("p", { cls: "soft" }, "Muni data: Reproduced with permission granted by the City and County of San Francisco. The information has been provided by means of a nonexclusive, limited, and revocable license granted by the City and County of San Francisco. The City and County of San Francisco does not guarantee the accuracy, adequacy, completeness or usefulness of any information. The City and County of San Francisco provides this information \"as is,\" without warranty of any kind, express or implied, including but not limited to warranties of merchantability or fitness for a particular purpose, and assumes no responsibility for anyone's use of the information."),
-    h("p", { cls: "soft" }, "Offline places © OpenStreetMap contributors. Borders: US Census Bureau. A fan project, not affiliated with Jet Lag: The Game or any transit agency."),
+    ADMIN ? adminView(g) : [h("h2", {}, g.name), h("p", { cls: "soft" }, `${areaText(g)}. ${s.label}, ${milesText(s.zone)} zones.`)],
+    h("div", { cls: ADMIN ? "pair" : "" }, ADMIN && btn("Copy invite link", () => share(true), "sun"), btn("Share game", () => share(false), "main" + (ADMIN ? "" : " wide"))),
+    S.qs.length > 0 && btn("Clear all questions", () => { const n = S.qs.length; S.qs = []; recompute(); render(); toast(`Cleared ${n} questions`); }, "bad wide"),
+    fold("Google key (optional)", S.key && h("p", { cls: googleOn() ? "soft" : "bad" }, googleOn() ? "Google Maps is on." : "Google refused this key."),
+      h("input", { type: "password", autocomplete: "off", placeholder: "Paste your key", value: S.key, "aria-label": "Google Maps key", onchange: e => { S.key = e.target.value.trim(); S.badKey = null; save(); location.reload(); } }),
+      h("p", { cls: "soft" }, "Stays on this phone.")),
+    fold("Data and credits",
+      agencies.some(old) && h("p", { cls: "bad" }, "Out of date: " + agencies.filter(old).map(a => a.name).join(", ")),
+      h("p", { cls: "soft" }, "Transit: each agency's published schedule. " + agencies.filter(a => a.through === "state").map(a => a.name).join(", ") + ": Caltrans (CC BY). Places © OpenStreetMap contributors. Borders: US Census Bureau. A fan project, not affiliated with Jet Lag: The Game or any agency."),
+      h("p", { cls: "soft" }, MUNI_NOTICE)),
   ];
 }
 function adminView(g) {
@@ -445,16 +483,14 @@ function adminView(g) {
   fill();
   return [
     h("input", { type: "text", value: g.name, "aria-label": "Game name", onchange: e => setGame({ name: e.target.value || "Bay Area" }) }),
-    h("h3", {}, "Game map"),
-    h("div", { cls: "chips" }, [["counties", "Counties"], ["cities", "Cities"], ["draw", "Draw it"], ["all", "Whole Bay Area"]].map(([id, l]) => chip(l, g.area === id, () => setGame({ area: id })))),
+    h("h3", {}, "Map"),
+    strip([["counties", "Counties"], ["cities", "Cities"], ["draw", "Draw it"], ["all", "Everywhere"]].map(([id, l]) => chip(l, g.area === id, () => setGame({ area: id })))),
     g.area === "counties" && h("div", { cls: "chips" }, BAY.map(n => chip(n, g.counties.includes(n), () => {
       setGame({ counties: g.counties.includes(n) ? g.counties.filter(x => x !== n) : [...g.counties, n] }); if (S.game.counties.length) frame(field); }))),
     g.area === "cities" && [h("input", { type: "search", placeholder: "Find a city", value: cityFilter, oninput: e => { cityFilter = e.target.value; fill(); } }), cities],
-    g.area === "draw" && btn(g.polygon.length ? "Edit the drawn area" : "Draw the area", () => drawShape(g.polygon, p => { setGame({ polygon: p }); frame(field); }), "wide"),
-    h("p", {}, `${field.size.toLocaleString()} hiding stops in this map`),
+    g.area === "draw" && btn(g.polygon.length ? "Edit area" : "Draw area", () => drawShape(g.polygon, p => { setGame({ polygon: p }); frame(field); }), "wide"),
     h("h3", {}, "Size"), h("div", { cls: "chips" }, Object.entries(SIZES).map(([id, s]) => chip(s.label, g.size === id, () => setGame({ size: id })))),
-    h("p", { cls: "soft" }, `${milesText(SIZES[g.size].zone)} hiding zones`),
-    h("h3", {}, "Lines the hider can use"), lineGroups(play, v => setGame({ lines: v })),
+    h("h3", {}, "Lines in play"), lineGroups(play, v => setGame({ lines: v })),
   ];
 }
 const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
@@ -478,7 +514,7 @@ async function openLink() {
 
 // ---------- shell
 function top() {
-  $("#top").replaceChildren(h("b", {}, alive.size.toLocaleString()), h("span", {}, `of ${field.size.toLocaleString()} stops possible`), h("span", { cls: "right" }, ADMIN ? "Admin" : S.game.name));
+  $("#top").replaceChildren(h("b", {}, alive.size.toLocaleString()), h("span", {}, `of ${field.size.toLocaleString()} stops left`), h("span", { cls: "right" }, ADMIN ? "Admin" : S.game.name));
 }
 const TABS = [["ask", "Ask", askTab], ["lines", "Lines", linesTab], ["places", "Places", placesTab], ["game", "Game", gameTab]];
 let last = "";
@@ -487,13 +523,15 @@ function render() {
   const body = $("#body"), at = [tab, view, focus, draft?.q.id].join(), keep = at === last ? body.scrollTop : 0; last = at;
   body.replaceChildren(...[view === "draft" ? draftView() : TABS.find(t => t[0] === tab)[2]()].flat(9).filter(x => x != null && x !== false && x !== 0 && x !== ""));
   body.scrollTop = keep;
+  body.querySelectorAll(".strip").forEach(el => { const on = el.querySelector("[aria-pressed=true]"); if (on) el.scrollLeft = on.offsetLeft - el.clientWidth / 2 + on.offsetWidth / 2; });
 }
-const SNAPS = [24, .44, .84];
-function snapTo(i) { document.documentElement.style.setProperty("--sheet", i ? Math.round(SNAPS[i] * innerHeight) + "px" : SNAPS[0] + "px"); }
+const SNAPS = [28, .46, .86];
+let snap = 1;
+function snapTo(i) { snap = i; document.documentElement.style.setProperty("--sheet", i ? Math.round(SNAPS[i] * innerHeight) + "px" : SNAPS[0] + "px"); }
 function grabbing() {
   const g = $("#grab"), sheet = $("#sheet"); let y0, h0, moved;
   g.onpointerdown = e => { y0 = e.clientY; h0 = sheet.offsetHeight; moved = false; g.setPointerCapture(e.pointerId); sheet.classList.add("drag"); };
-  g.onpointermove = e => { if (y0 == null) return; if (Math.abs(e.clientY - y0) > 5) moved = true; document.documentElement.style.setProperty("--sheet", Math.max(24, Math.min(innerHeight * .88, h0 + y0 - e.clientY)) + "px"); };
+  g.onpointermove = e => { if (y0 == null) return; if (Math.abs(e.clientY - y0) > 5) moved = true; document.documentElement.style.setProperty("--sheet", Math.max(28, Math.min(innerHeight * .9, h0 + y0 - e.clientY)) + "px"); };
   g.onpointerup = g.onpointercancel = () => {
     if (y0 == null) return; y0 = null; sheet.classList.remove("drag");
     const px = SNAPS.map((s, i) => i ? s * innerHeight : s), now = sheet.offsetHeight;
@@ -503,13 +541,18 @@ function grabbing() {
 function onTap(at, hit) {
   if (picking) return;
   const o = hit?.object, id = hit?.layer?.id;
-  if (id === "stops" && view !== "draft") return openStop(o);
+  if (id?.startsWith("stops") && view !== "draft") return openStop(o);
   if (id === "places") return toast(o.name);
 }
-const icon = d => { const t = document.createElement("template"); t.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">${d}</svg>`; return t.content.firstChild; };
+function gpuLost() {   // phones drop the graphics context when memory is short or the app is in the background
+  if (Date.now() - (sessionStorage.gpuLost || 0) < 20000) return toast("The map stopped. Reload to restart it.");
+  sessionStorage.gpuLost = Date.now();
+  const again = () => { if (!document.hidden) location.reload(); };
+  document.hidden ? addEventListener("visibilitychange", again, { once: true }) : setTimeout(again, 300);
+}
 
 async function start() {
-  snapTo(1); grabbing(); performance.mark("start");
+  snapTo(1); grabbing(); addEventListener("resize", () => { if (!document.activeElement?.matches("input")) snapTo(snap); }); performance.mark("start");
   $("#body").append(h("h2", {}, "Loading the map…"));
   try { await Promise.all([loadData(), openLink()]); } catch (e) { console.error(e); $("#body").replaceChildren(h("h2", {}, "The map data did not load"), h("p", {}, "Check your connection, then reload.")); return; }
   performance.measure("data", "start");
@@ -518,10 +561,10 @@ async function start() {
   addEventListener("google-key-refused", () => {   // go back to the open map rather than leave a dead one
     S.badKey = S.key; save(); location.reload();
   });
-  map = await createMap($("#map"), S.key === S.badKey ? "" : S.key, { tap: onTap, error: toast, move: () => { if (picking?.onMove) picking.onMove(map.center()); draw(); } });
+  map = await createMap($("#map"), S.key === S.badKey ? "" : S.key, { tap: onTap, error: toast, lost: gpuLost, move: () => { if (picking?.onMove) picking.onMove(map.center()); draw(); } });
   $("#fabs").replaceChildren(
-    h("button", { "aria-label": "Show what is left", onclick: () => frame(alive) }, icon('<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>')),
-    h("button", { "aria-label": "My location", onclick: () => locate(p => map.go(p, 14, pad())) }, icon('<circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>')));
+    h("button", { "aria-label": "Show what is left", onclick: () => frame(alive) }, icon("fit")),
+    h("button", { "aria-label": "My location", onclick: () => locate(p => map.go(p, 14, pad())) }, icon("me")));
   recompute(); render(); performance.measure("ready", "start");
   if (S.game.area !== "all") frame(field); else map.go([37.79, -122.33], 11, pad());
   setInterval(() => document.querySelectorAll("[data-clock]").forEach(el => { const q = S.qs.find(x => x.id === el.dataset.clock); if (q) el.textContent = clock(q); }), 1000);

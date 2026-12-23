@@ -1,5 +1,5 @@
 // The question categories and what each answer rules out.
-import { MILE, distance, circle, nearestCell, both, minus, merge, areaFromPoints, fromLonLatPolys, toPlane, contains } from "./geo.js";
+import { MILE, distance, circle, nearestCell, circlesUnion, both, minus, areaFromPoints, fromLonLatPolys, toPlane, contains } from "./geo.js";
 
 export const PLACE_KINDS = [
   ["aquarium", "Aquarium"], ["zoo", "Zoo"], ["amusement", "Amusement park", "amusement park"],
@@ -61,7 +61,7 @@ export function effect(q, borders) {
     }
     case "measure": {
       const n = nearest(q.at, q.places);
-      return n && keep(merge(q.places.map(p => circle(p.at, n.km, 120))), q.answer === "closer");
+      return n && keep(circlesUnion(q.places.map(p => p.at), Math.max(n.km, .005)), q.answer === "closer");
     }
     case "tentacle": {
       const reach = circle(q.at, q.miles * MILE);

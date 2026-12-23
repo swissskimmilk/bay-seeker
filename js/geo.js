@@ -87,25 +87,112 @@ export const both = (a, b) => (a.length && b.length ? pc().intersection(a, b) : 
 export const minus = (a, b) => (a.length && b.length ? pc().difference(a, b) : a);
 export const merge = shapes => (shapes.length ? pc().union(shapes[0], ...shapes.slice(1)) : []);
 
+// Union of same-size circles, however many. Each circle keeps the arcs no other
+// circle covers, and the arcs are joined end to end where circles cross.
+export function circlesUnion(places, km) {
+  const seen = new Set(), c = [];
+  for (const at of places) {
+    const p = toPlane(at), k = Math.round(p[0] * 1e3) + "," + Math.round(p[1] * 1e3);   // same spot to 1 m
+    if (!seen.has(k)) { seen.add(k); c.push(p); }
+  }
+  const TAU = 2 * Math.PI, turn = t => ((t % TAU) + TAU) % TAU, cell = 2 * km, grid = new Map();
+  const id = (x, y) => x * 100003 + y;
+  c.forEach((p, i) => { const k = id(Math.floor(p[0] / cell), Math.floor(p[1] / cell)); grid.has(k) ? grid.get(k).push(i) : grid.set(k, [i]); });
+  const arcs = [], startsAt = c.map(() => []);
+  c.forEach((p, i) => {
+    const cover = [], gx = Math.floor(p[0] / cell), gy = Math.floor(p[1] / cell);
+    for (let x = gx - 1; x <= gx + 1; x++) for (let y = gy - 1; y <= gy + 1; y++) for (const j of grid.get(id(x, y)) || []) {
+      const dx = c[j][0] - p[0], dy = c[j][1] - p[1], d = Math.hypot(dx, dy);
+      if (j === i || d >= 2 * km) continue;
+      const mid = Math.atan2(dy, dx), half = Math.acos(d / (2 * km)), from = turn(mid - half);
+      cover.push([from, from + 2 * half, j]);
+    }
+    if (!cover.length) { arcs.push({ i, from: 0, to: TAU, whole: true }); return; }
+    cover.sort((m, n) => m[0] - n[0]);
+    // walk once round from the first covered stretch, noting the gaps
+    let end = cover[0][1];
+    for (const [from, to, j] of [...cover.slice(1), [cover[0][0] + TAU, 0, cover[0][2]]]) {
+      if (from > end + 1e-12) { const arc = { i, from: end, to: from, next: j }; startsAt[i].push(arc); arcs.push(arc); }
+      end = Math.max(end, to);
+    }
+    // stretches that wrap past the start hide the first gaps
+    const wrap = Math.max(...cover.map(v => v[1])) - TAU;
+    if (wrap > cover[0][0]) for (const arc of [...startsAt[i]]) if (arc.from < wrap - 1e-12) {
+      if (arc.to <= wrap + 1e-12) { arc.dead = true; } else arc.from = wrap;
+    }
+    startsAt[i] = startsAt[i].filter(v => !v.dead);
+  });
+  const step = Math.min(Math.PI / 8, 2 * Math.acos(Math.max(0, 1 - .004 / km)));   // within 4 m of a true circle
+  const trace = (arc, ring) => {
+    const n = Math.max(1, Math.ceil((arc.to - arc.from) / step)), [x, y] = c[arc.i];
+    for (let k = 0; k < n; k++) { const t = arc.from + (arc.to - arc.from) * k / n; ring.push(snap([x + km * Math.cos(t), y + km * Math.sin(t)])); }
+  };
+  const outer = [], holes = [];
+  for (const first of arcs) {
+    if (first.dead || first.used) continue;
+    const ring = [];
+    for (let arc = first; arc && !arc.used;) {
+      arc.used = true; trace(arc, ring);
+      if (arc.whole) break;
+      const x = c[arc.i][0] + km * Math.cos(arc.to), y = c[arc.i][1] + km * Math.sin(arc.to), q = c[arc.next];
+      const at = turn(Math.atan2(y - q[1], x - q[0]));
+      let best = null, off = 1e-3;
+      for (const v of startsAt[arc.next]) { const d = Math.abs(turn(v.from - at + Math.PI) - Math.PI); if (d < off) { off = d; best = v; } }
+      arc = best;
+    }
+    if (ring.length < 3) continue;
+    let area = 0; ring.forEach((p, i) => { const q = ring[(i + 1) % ring.length]; area += p[0] * q[1] - q[0] * p[1]; });
+    ring.push(ring[0]);
+    (area > 0 ? outer : holes).push({ ring, area: Math.abs(area) });
+  }
+  outer.sort((m, n) => m.area - n.area);
+  const polys = outer.map(o => [o.ring]);
+  for (const o of holes) {
+    const i = outer.findIndex(v => v.area > o.area && inRing(v.ring, o.ring[0]));
+    if (i >= 0) polys[i].push(o.ring);
+  }
+  return polys;
+}
+function inRing(ring, p) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) if (crosses(ring[i], ring[j], p)) inside = !inside;
+  return inside;
+}
+const crosses = (a, b, p) => (a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0];
+
+// Each area gets its edges sorted into 1 km strips and squares the first time it
+// is asked about, so testing 18,000 stops stays quick for any shape.
+const indexes = new WeakMap();
+function indexOf(area) {
+  let ix = indexes.get(area);
+  if (ix) return ix;
+  const strips = new Map(), squares = new Map(), put = (m, k, v) => { const l = m.get(k); l ? l.push(v) : m.set(k, [v]); };
+  for (const poly of area) for (const ring of poly) for (let i = 1; i < ring.length; i++) {
+    const a = ring[i - 1], b = ring[i], e = [a, b];
+    for (let y = Math.floor(Math.min(a[1], b[1])); y <= Math.floor(Math.max(a[1], b[1])); y++) put(strips, y, e);
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1])));
+    for (let k = 0; k < n; k++) {
+      const p = [a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n], q = [a[0] + (b[0] - a[0]) * (k + 1) / n, a[1] + (b[1] - a[1]) * (k + 1) / n];
+      for (let x = Math.floor(Math.min(p[0], q[0])); x <= Math.floor(Math.max(p[0], q[0])); x++)
+        for (let y = Math.floor(Math.min(p[1], q[1])); y <= Math.floor(Math.max(p[1], q[1])); y++) put(squares, x * 100003 + y, [p, q]);
+    }
+  }
+  indexes.set(area, ix = { strips, squares });
+  return ix;
+}
+
 export function contains(area, p) {
   let inside = false;
-  for (const poly of area) for (const ring of poly)
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const a = ring[i], b = ring[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
-    }
+  for (const [a, b] of indexOf(area).strips.get(Math.floor(p[1])) || []) if (crosses(a, b, p)) inside = !inside;
   return inside;
 }
 
 // Does a circle of `km` around plane point p touch the area?
 export function touches(area, p, km) {
   if (contains(area, p)) return true;
-  const k2 = km * km;
-  for (const poly of area) for (const ring of poly)
-    for (let i = 1; i < ring.length; i++) {
-      const a = ring[i - 1], b = ring[i];
-      if (Math.min(a[0], b[0]) - km > p[0] || Math.max(a[0], b[0]) + km < p[0] ||
-          Math.min(a[1], b[1]) - km > p[1] || Math.max(a[1], b[1]) + km < p[1]) continue;
+  const { squares } = indexOf(area), k2 = km * km;
+  for (let x = Math.floor(p[0] - km); x <= Math.floor(p[0] + km); x++) for (let y = Math.floor(p[1] - km); y <= Math.floor(p[1] + km); y++)
+    for (const [a, b] of squares.get(x * 100003 + y) || []) {
       const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
       const t = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0;
       if ((p[0] - a[0] - t * dx) ** 2 + (p[1] - a[1] - t * dy) ** 2 <= k2) return true;

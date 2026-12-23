@@ -2,6 +2,7 @@
 // layers, so it looks the same on both. Google's terms only allow its places
 // on its own map, hence the switch.
 import { BOX } from "./geo.js";
+const SHARP = Math.min(window.devicePixelRatio || 1, 2);   // 3x screens cost over twice the memory for little gain
 const START = { lat: 37.79, lon: -122.32, zoom: 10.3 };
 
 export async function createMap(el, key, on) {
@@ -15,23 +16,27 @@ export async function createMap(el, key, on) {
 function openMap(el, on) {
   const map = new maplibregl.Map({
     container: el, style: "https://tiles.openfreemap.org/styles/positron", center: [START.lon, START.lat], zoom: START.zoom,
-    minZoom: 7, maxZoom: 19, dragRotate: false, pitchWithRotate: false, attributionControl: { compact: true },
+    minZoom: 7, maxZoom: 19, dragRotate: false, pitchWithRotate: false, attributionControl: false, pixelRatio: SHARP, fadeDuration: 0,
   });
   map.touchZoomRotate.disableRotation();
+  map.addControl(new maplibregl.AttributionControl({ compact: true }), "top-left");
+  map.once("load", () => el.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show"));
   map.on("style.load", () => {
     for (const l of map.getStyle().layers) {
       if (l.type === "fill" && /water/.test(l.id)) map.setPaintProperty(l.id, "fill-color", "#bfd9ea");
       if (l.type === "fill" && /park|wood/.test(l.id)) map.setPaintProperty(l.id, "fill-color", "#dcebd8");
     }
   });
-  const overlay = new deck.MapboxOverlay({ interleaved: false, layers: [], pickingRadius: 14 });
+  const overlay = new deck.MapboxOverlay({ interleaved: false, layers: [], pickingRadius: 14, useDevicePixels: SHARP });
   map.addControl(overlay);
+  el.addEventListener("webglcontextlost", () => on.lost(), true);
   map.on("click", e => on.tap([e.lngLat.lat, e.lngLat.lng], overlay.pickObject({ x: e.point.x, y: e.point.y, radius: 14 })));
   map.on("moveend", () => on.move());
   return {
     kind: "open",
     draw: layers => overlay.setProps({ layers }),
     center: () => { const c = map.getCenter(); return [c.lat, c.lng]; },
+    bounds: () => { const b = map.getBounds(); return [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()]; },
     zoom: () => map.getZoom() + 1,           // MapLibre counts zoom one lower than Google
     go: ([lat, lon], zoom, pad) => map.easeTo({ center: [lon, lat], zoom: zoom - 1, offset: [0, (60 - pad) / 2], duration: 500 }),
     fit: ([s, w, n, e], pad) => { map.fitBounds([[w, s], [e, n]], { padding: { top: 80, left: 30, right: 30, bottom: pad + 30 }, maxZoom: 15, duration: 500 }); },
@@ -60,8 +65,9 @@ async function googleMap(box, key, on) {
     styles: [{ stylers: [{ saturation: -65 }, { lightness: 12 }] }, { featureType: "poi.business", stylers: [{ visibility: "off" }] },
              { featureType: "transit", stylers: [{ visibility: "off" }] }],
   });
-  const overlay = new deck.GoogleMapsOverlay({ layers: [], pickingRadius: 14 });
+  const overlay = new deck.GoogleMapsOverlay({ layers: [], pickingRadius: 14, useDevicePixels: SHARP });
   overlay.setMap(map);
+  el.addEventListener("webglcontextlost", () => on.lost(), true);
   map.addListener("click", e => {
     // pixel position of the tap, for picking
     const scale = 2 ** map.getZoom(), pr = map.getProjection(), b = map.getBounds();
@@ -75,6 +81,7 @@ async function googleMap(box, key, on) {
     kind: "google",
     draw: layers => overlay.setProps({ layers }),
     center: () => { const c = map.getCenter(); return [c.lat(), c.lng()]; },
+    bounds: () => { const b = map.getBounds(); return b ? [b.getSouthWest().lat(), b.getSouthWest().lng(), b.getNorthEast().lat(), b.getNorthEast().lng()] : boxBounds; },
     zoom: () => map.getZoom(),
     go: ([lat, lon], zoom, pad) => { map.setZoom(zoom); map.setCenter({ lat, lng: lon }); map.panBy(0, (pad - 60) / 2); },
     fit: ([s, w, n, e], pad) => map.fitBounds({ south: s, west: w, north: n, east: e }, { top: 80, left: 30, right: 30, bottom: pad + 30 }),

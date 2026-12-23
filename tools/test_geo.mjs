@@ -28,7 +28,7 @@ for (let i = 0; i < 25; i++) {
   const mine = near(at, places), d = g.distance(at, mine.at), rest = places.filter(x => x !== mine);
   const gap = p => Math.abs(g.distance(p, mine.at) - Math.min(...rest.map(x => g.distance(p, x.at))));
   check({ type: "match", kind, places, at, answer: "yes" }, p => near(p, places) === mine, gap);
-  if (i < 12 && places.length < 400) check({ type: "measure", kind, places, at, answer: "closer" }, p => g.distance(p, near(p, places).at) < d, p => Math.abs(g.distance(p, near(p, places).at) - d));
+  check({ type: "measure", kind, places, at, answer: "closer" }, p => g.distance(p, near(p, places).at) < d, p => Math.abs(g.distance(p, near(p, places).at) - d));
   const reach = Q.within(at, places, 15);
   if (reach.length > 1) check({ type: "tentacle", miles: 15, places, at, answer: reach[0].id }, p => g.distance(p, at) < 15 * M && near(p, reach) === reach[0],
     p => Math.min(Math.abs(g.distance(p, at) - 15 * M), Math.abs(g.distance(p, reach[0].at) - Math.min(...reach.slice(1).map(x => g.distance(p, x.at))))));
