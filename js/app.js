@@ -583,14 +583,41 @@ const SNAPS = [28, .5, .86];
 let snap = 1;
 function snapTo(i) { snap = i; document.documentElement.style.setProperty("--sheet", i ? Math.round(SNAPS[i] * innerHeight) + "px" : SNAPS[0] + "px"); }
 function grabbing() {
-  const g = $("#grab"), sheet = $("#sheet"); let y0, h0, moved;
-  g.onpointerdown = e => { y0 = e.clientY; h0 = sheet.offsetHeight; moved = false; g.setPointerCapture(e.pointerId); sheet.classList.add("drag"); };
-  g.onpointermove = e => { if (y0 == null) return; if (Math.abs(e.clientY - y0) > 5) moved = true; document.documentElement.style.setProperty("--sheet", Math.max(28, Math.min(innerHeight * .9, h0 + y0 - e.clientY)) + "px"); };
-  g.onpointerup = g.onpointercancel = () => {
-    if (y0 == null) return; y0 = null; sheet.classList.remove("drag");
-    const px = SNAPS.map((s, i) => i ? s * innerHeight : s), now = sheet.offsetHeight;
-    snapTo(moved ? px.map((p, i) => [Math.abs(p - now), i]).sort((a, b) => a[0] - b[0])[0][1] : h0 < 100 ? 1 : 0);
+  const g = $("#grab"), sheet = $("#sheet"), body = $("#body"); let y0, h0, moved, lastY, lastT, speed;
+  const begin = y => { y0 = lastY = y; h0 = sheet.offsetHeight; moved = false; speed = 0; lastT = performance.now(); sheet.classList.add("drag"); };
+  const move = y => {
+    const now = performance.now(); if (Math.abs(y - y0) > 5) moved = true;
+    if (now > lastT) speed = .6 * (y - lastY) / (now - lastT) + .4 * speed;
+    lastY = y; lastT = now;
+    document.documentElement.style.setProperty("--sheet", Math.max(28, Math.min(innerHeight * .9, h0 + y0 - y)) + "px");
   };
+  const end = () => {
+    if (y0 == null) return; y0 = null; sheet.classList.remove("drag");
+    if (!moved) return snapTo(h0 < 100 ? 1 : 0);
+    const px = SNAPS.map((s, i) => i ? s * innerHeight : s), now = sheet.offsetHeight, flick = performance.now() - lastT < 80 && Math.abs(speed) > .5;
+    const next = flick ? (speed > 0 ? px.findLastIndex(p => p < now) : px.findIndex(p => p > now)) : -1;
+    snapTo(next >= 0 ? next : px.map((p, i) => [Math.abs(p - now), i]).sort((a, b) => a[0] - b[0])[0][1]);
+  };
+  g.onpointerdown = e => { begin(e.clientY); g.setPointerCapture(e.pointerId); };
+  g.onpointermove = e => { if (y0 != null) move(e.clientY); };
+  g.onpointerup = g.onpointercancel = end;
+
+  // The panel's contents pull it too: down when they are already at the top, up when there is nothing to scroll.
+  let from = null, pulling = false;
+  body.addEventListener("touchstart", e => { from = e.touches.length === 1 && innerWidth < 800 && !e.target.closest("input") ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
+  body.addEventListener("touchmove", e => {
+    if (!from) return;
+    const { clientX: x, clientY: y } = e.touches[0], dx = x - from[0], dy = y - from[1];
+    if (!pulling) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 4) return;
+      const still = body.scrollHeight <= body.clientHeight + 1;
+      if (!e.cancelable || Math.abs(dx) > Math.abs(dy) || !(dy > 0 ? body.scrollTop <= 0 : still)) { from = null; return; }   // an ordinary scroll
+      pulling = true; begin(y);
+    }
+    e.preventDefault(); move(y);
+  }, { passive: false });
+  const release = () => { from = null; if (pulling) { pulling = false; moved = true; end(); } };
+  body.addEventListener("touchend", release); body.addEventListener("touchcancel", release);
 }
 function onTap(at, hit) {
   if (picking) return;

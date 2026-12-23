@@ -47,6 +47,12 @@ const decodeLink = async l => { const b = Uint8Array.from(atob(l.split("#g=")[1]
     for (const n of m.drawings) { const s = m.art(n); s.style = "position:fixed;left:0;top:0;width:1200px;height:760px"; document.body.append(s); const o = s.getBoundingClientRect(), z = s.querySelector(".subject").getCTM().a / 10;
       for (const e of s.querySelectorAll(".subject :is(path, circle, ellipse, rect, text)")) { if (e.getAttribute("r") === "0" || (e.getAttribute("fill") === "none" && [null, "none"].includes(e.getAttribute("stroke")))) continue; const b = e.getBoundingClientRect(), k = (e.getAttribute("stroke-width") || 0) / 2 * z; if ((b.left - o.left) / 10 - k < 8 || (b.top - o.top) / 10 - k < 6 || (b.right - o.left) / 10 + k > 112 || (b.bottom - o.top) / 10 + k > 70) { off.push(n); break; } } s.remove(); }
     ok("pictures keep their margin", !off.length, off); }
+  { const B = D.querySelector("#body"), size = () => Math.round(D.querySelector("#sheet").offsetHeight / W.innerHeight * 100);
+    const pull = async (a, b, ms = 25) => { const send = (type, y) => { const t = new W.Touch({ identifier: 1, target: B, clientX: 200, clientY: y }); B.dispatchEvent(new W.TouchEvent(type, { touches: type === "touchend" ? [] : [t], changedTouches: [t], bubbles: true, cancelable: true })); }; send("touchstart", a); for (let i = 1; i <= 6; i++) { await zz(ms); send("touchmove", a + (b - a) * i / 6); } if (ms > 20) await zz(120); send("touchend", b); await zz(350); };
+    const grab = D.querySelector("#grab"), full = () => W.document.documentElement.style.setProperty("--sheet", Math.round(W.innerHeight * .86) + "px");
+    tap("Game"); full(); await zz(350); const a = size(); await pull(300, 580); const b = size(); ok("pulling down empty space shrinks the full panel", a === 86 && b === 50, [a, b]);
+    full(); await zz(350); await pull(300, 380, 8); ok("a flick is enough", size() === 50, size());
+    tap("Cards"); full(); await zz(350); B.scrollTop = 400; await pull(300, 580); ok("scrolled contents scroll instead", size() === 86, size()); B.scrollTop = 0; await pull(300, 580); ok("then pull from the top", size() === 50, size()); }
   tap("Lines"); ok("agencies", ["SMART", "Caltrain", "SamTrans"].every(a => D.querySelector("#body").textContent.includes(a)));
   tap("Game"); localStorage.removeItem("seeker"); await open("../"); tap("Ask"); tap("Measuring");      // every kind, whole Bay Area
   const kinds = [...D.querySelectorAll(".strip .chip")].map(c => c.textContent); let worst = 0, slow = "";
