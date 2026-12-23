@@ -1,4 +1,6 @@
 import { MILE, BOX, distance, toPlane, contains, touches, circle, forMap, both, merge, wholeArea, areaFromPoints, fromLonLatPolys } from "./geo.js";
+import { art, TYPE_COLOR } from "./art.js";
+import { CURSES, POWERUPS, BONUSES, forSize } from "./cards.js";
 import { TYPES, SIZES, RADII, PLACE_KINDS, TENTACLE_KINDS, kindOf, effect, nearest, within, describe, answerText, milesText, borderAt } from "./questions.js";
 import { search, mapsSearch, mapsPlace } from "./places.js";
 import { createMap, boxBounds } from "./map.js";
@@ -25,7 +27,7 @@ const btn = (text, onclick, cls = "") => h("button", { cls: "btn " + cls, onclic
 const chip = (text, on, onclick) => h("button", { cls: "chip", "aria-pressed": String(!!on), onclick }, text);
 const toggle = (on, onclick, label) => h("button", { cls: "switch", role: "switch", "aria-checked": String(!!on), "aria-label": label, onclick });
 const rgb = (hex, a = 255) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).concat(a);
-const inkOn = hex => { const [r, g, b] = rgb(hex); return r * .299 + g * .587 + b * .114 > 150 ? "#14171a" : "#fff"; };
+const inkOn = hex => { const [r, g, b] = rgb(hex); return r * .299 + g * .587 + b * .114 > 150 ? "#1d2050" : "#fff"; };
 let toastTimer;
 function toast(text) { const t = $("#toast"); t.textContent = text; t.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 3500); }
 
@@ -138,21 +140,23 @@ function keep(name, deps, make) {
   const value = make(); kept.set(name, { deps, value }); return value;
 }
 const drawn_ = new WeakMap(), drawable = area => { if (!drawn_.has(area)) drawn_.set(area, forMap(area)); return drawn_.get(area); };
+// some lines are nearly black, which vanishes on the dark map
+const onMap = (hex, dark) => { const c = rgb(hex), l = c[0] * .299 + c[1] * .587 + c[2] * .114, k = dark && l < 130 ? (130 - l) / (255 - l) : 0; return c.map((v, i) => i < 3 ? Math.round(v + (255 - v) * k) : v); };
 const RAIL_ZOOM = 10.3, BUS_ZOOM = 13;
 const FONT = { fontFamily: "Overpass, sans-serif", fontWeight: 600, outlineWidth: 4, outlineColor: [255, 255, 255, 255], fontSettings: { sdf: true }, getTextAnchor: "start" };
 
 function draw() {
   if (!map) return;
   const L = [], zoom = map.zoom(), focusLine = focus && lines.get(focus), split = draft?.split?.out, q = draft?.q, picked = q?.answer;
-  const showKey = S.show ? S.show.join() : "", ink = rgb("#14171a");
+  const showKey = S.show ? S.show.join() : "", dark = isDark(), ink = rgb(dark ? "#f1f2ff" : "#1d2050");
   const poly = (id, area, fill, line, w = 2) => new deck.PolygonLayer({ id, data: drawable(area), getPolygon: d => d, getFillColor: fill || [0, 0, 0, 0], getLineColor: line, lineWidthUnits: "pixels", getLineWidth: w, stroked: true, filled: !!fill, updateTriggers: { getFillColor: String(fill), getLineColor: String(line) } });
 
   const paths = keep("paths", [focus, showKey], () => { const on = showing(); return [...lines.values()].filter(l => focusLine ? l === focusLine : on.has(l.id)).flatMap(l => l.lines.map(p => ({ l, p }))); });
   const thick = l => (l.kind === "rail" ? 5 : l.kind === "bus" ? 2.2 : 3.2) + (focusLine ? 2 : 0);
-  L.push(new deck.PathLayer({ id: "lines", data: paths, getPath: d => d.p, widthUnits: "pixels", jointRounded: true, capRounded: true, getColor: d => rgb(d.l.color), getWidth: d => thick(d.l), updateTriggers: { getWidth: focus } }));
+  L.push(new deck.PathLayer({ id: "lines", data: paths, getPath: d => d.p, widthUnits: "pixels", jointRounded: true, capRounded: true, getColor: d => onMap(d.l.color, dark), getWidth: d => thick(d.l), updateTriggers: { getWidth: focus, getColor: dark } }));
 
   const open = split ? upTo(q.id).area : region;
-  if (!focusLine) L.push(new deck.SolidPolygonLayer({ id: "ruled-out", getPolygon: d => d, getFillColor: [32, 42, 52, 135], data: keep("mask", [open], () => {
+  if (!focusLine) L.push(new deck.SolidPolygonLayer({ id: "ruled-out", getPolygon: d => d, getFillColor: dark ? [6, 7, 20, 135] : [32, 42, 52, 135], data: keep("mask", [open], () => {
     const world = [[-128, 32], [-116, 32], [-116, 43], [-128, 43], [-128, 32]], holes = drawable(open);
     return [[world, ...holes.map(p => p[0])], ...holes.flatMap(p => p.slice(1).map(r => [r]))];
   }) }));
@@ -162,7 +166,7 @@ function draw() {
   // stops: stations from a regional zoom, bus stops once streets are readable
   const now = split && picked ? split.find(o => o.id === picked)?.set || alive : alive;
   const stopLayer = (id, data, big, visible) => new deck.ScatterplotLayer({ id, data, visible, pickable: visible, getPosition: s => s.ll, radiusUnits: "pixels", getRadius: big ? 5 : 3.5, stroked: true, lineWidthUnits: "pixels", getLineWidth: big ? 2 : 1.3,
-    getFillColor: s => now.has(s) ? [255, 255, 255] : [165, 172, 178, 170], getLineColor: s => now.has(s) ? ink : [120, 128, 134, 170], updateTriggers: { getFillColor: now, getLineColor: now } });
+    getFillColor: s => now.has(s) ? [255, 255, 255] : [165, 172, 178, 170], getLineColor: s => now.has(s) ? rgb("#1d2050") : [120, 128, 134, 170], updateTriggers: { getFillColor: now, getLineColor: now } });
   let labels = [];
   if (focusLine) {
     const own = keep("own", [focus], () => [...new Set(focusLine.dirs.flatMap(d => d.stops))]);
@@ -174,7 +178,7 @@ function draw() {
     labels = zoom > 15.5 ? [...all.rail, ...all.bus] : zoom > 12 ? all.rail : [];
   }
   const [s0, w0, n0, e0] = map.bounds(), inView = at => at[0] > s0 && at[0] < n0 && at[1] > w0 && at[1] < e0;
-  const nameLayer = (id, data, color) => new deck.TextLayer({ ...FONT, id, data, characterSet: glyphs, getPosition: p => [p.at[1], p.at[0]], getText: p => p.name, getSize: 13, getColor: color, getPixelOffset: [10, 0] });
+  const nameLayer = (id, data, color) => new deck.TextLayer({ ...FONT, outlineColor: dark ? [23, 26, 56, 255] : FONT.outlineColor, id, data, characterSet: glyphs, getPosition: p => [p.at[1], p.at[0]], getText: p => p.name, getSize: 13, getColor: color, getPixelOffset: [10, 0] });
   labels = labels.filter(s => inView(s.at)).slice(0, 120);
   if (labels.length) L.push(nameLayer("names", labels, ink));
 
@@ -182,14 +186,14 @@ function draw() {
   if (pins.length) {
     const hiddenKey = JSON.stringify(S.hidden), size = pins.length > 400 && zoom < 12 ? 3 : 7;
     L.push(new deck.ScatterplotLayer({ id: "places", data: pins, pickable: true, getPosition: p => [p.at[1], p.at[0]], radiusUnits: "pixels", getRadius: size, stroked: size > 3, lineWidthUnits: "pixels", getLineWidth: 2,
-      getFillColor: p => isHidden(p) ? [170, 176, 181] : rgb("#c2185b"), getLineColor: [255, 255, 255], updateTriggers: { getFillColor: hiddenKey, getRadius: size } }));
+      getFillColor: p => isHidden(p) ? [170, 176, 181] : rgb(dark ? "#ff5c9a" : "#c2185b"), getLineColor: [255, 255, 255], updateTriggers: { getFillColor: hiddenKey + dark, getRadius: size } }));
     const near = pins.filter(p => inView(p.at));
-    if (near.length <= 14) L.push(nameLayer("place-names", near, rgb("#8a0f3f")));
+    if (near.length <= 14) L.push(nameLayer("place-names", near, rgb(dark ? "#ffb3d1" : "#8a0f3f")));
   }
   if (tapped?.ll && field.has(tapped)) L.push(poly("zone", keep("zone", [tapped, S.game.size], () => circle(tapped.at, zoneKm(), 90)), rgb("#1f6fe5", 40), rgb("#1f6fe5")));
 
   const marks = [], lonlat = d => d.map(p => [p[1], p[0]]), blue = rgb("#1f6fe5");
-  if (q?.at) marks.push({ at: q.at, c: "#14171a" });
+  if (q?.at) marks.push({ at: q.at, c: "#1d2050" });
   if (q?.to) marks.push({ at: q.to, c: "#d1495b" });
   if (q?.at && q.to) L.push(new deck.PathLayer({ id: "move", data: [[q.at, q.to]], getPath: lonlat, widthUnits: "pixels", getWidth: 3, getColor: ink }));
   const corners = picking?.points || (q?.type === "area" ? q.points : null);
@@ -321,6 +325,8 @@ const clock = q => { const s = Math.round((q.askedAt + minsFor(q) * 6e4 - Date.n
 const ICONS = {
   me: '<circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>', fit: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
   pin: '<path d="M12 21s-7-6.4-7-11.5a7 7 0 0 1 14 0C19 14.6 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.3"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', back: '<path d="M15 5l-7 7 7 7"/>',
+  ask: '<circle cx="12" cy="12" r="9"/><path d="M9.3 9.5a2.8 2.8 0 1 1 3.9 2.6c-.8.4-1.2.9-1.2 1.7M12 16.7v.1"/>', cards: '<rect x="4" y="6" width="10" height="14" rx="2"/><path d="M10 3.5l8.2 2a2 2 0 0 1 1.4 2.5l-2.6 10"/>',
+  lines: '<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M8.5 14.2v.1M15.5 14.2v.1M8 17l-2 4M16 17l2 4"/>', game: '<path d="M6 21V4M6 5h12l-2.5 4L18 13H6"/>',
 };
 function icon(name) { const t = document.createElement("template"); t.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`; return t.content.firstChild; }
 const iconBtn = (name, label, onclick, cls = "") => h("button", { cls: "ic " + cls, "aria-label": label, onclick }, icon(name));
@@ -342,7 +348,8 @@ function draftView() {
   const saved = S.qs.some(x => x.id === q.id), n = q.at && q.places && nearest(q.at, q.places), b = (q.kind === "city" || q.kind === "county") && borderAt(borders[q.kind], q.at);
   const kindChip = (id, label) => chip(label, q.kind === id, () => change({ kind: id, answer: undefined }, true));
   return [
-    h("div", { cls: "head" }, iconBtn("back", "Back", () => { draft = null; view = null; render(); draw(); }), h("h2", {}, t.label), h("span", { cls: "soft" }, t.cost), saved && btn("Remove", () => remove(q.id), "bad small")),
+    h("div", { cls: "hero", style: tint(TYPE_COLOR[q.type]) }, iconBtn("back", "Back", () => { draft = null; view = null; render(); draw(); }), h("div", { cls: "grow" }, h("h2", {}, t.label), h("small", {}, t.cost)), art(q.type)),
+    saved && btn("Remove question", () => remove(q.id), "bad wide"),
     q.type === "radar" && strip(RADII.map(m => chip(m < 1 ? milesText(m).replace(" mile", " mi") : m + " mi", q.miles === m, () => change({ miles: m }))), chip(RADII.includes(q.miles) ? "Other" : q.miles + " mi", !RADII.includes(q.miles), () => { draft.custom = true; render(); })),
     q.type === "radar" && draft.custom && h("input", { type: "number", inputmode: "decimal", min: .1, step: .1, value: q.miles, "aria-label": "Miles", onchange: e => +e.target.value > 0 && change({ miles: +e.target.value }) }),
     q.type === "tentacle" && tentacleReaches().length > 1 && strip(tentacleReaches().map(m => chip(m + " mi", q.miles === m, () => change({ miles: m, kind: firstTentacle(m), answer: undefined }, true)))),
@@ -371,14 +378,57 @@ function linePicker() {
 
 function askTab() {
   return [
-    h("div", { cls: "types" }, Object.entries(TYPES).filter(([id]) => id !== "tentacle" || tentacleReaches().length).map(([id, t]) => h("button", { onclick: () => newDraft(id) }, h("b", {}, id === "area" ? "Custom" : t.label), h("small", {}, t.cost || "Draw an area")))),
+    h("div", { cls: "types" }, Object.entries(TYPES).filter(([id]) => id !== "tentacle" || tentacleReaches().length).map(([id, t]) => h("button", { cls: "tile", style: tint(TYPE_COLOR[id]), onclick: () => newDraft(id) }, art(id), h("b", {}, id === "area" ? "Custom" : t.label), h("small", {}, t.cost || "Draw an area")))),
     S.qs.length > 0 && h("h3", {}, `Asked (${S.qs.length})`),
-    S.qs.map(q => h("div", { cls: "row" + (q.off ? " off" : "") },
+    S.qs.map(q => h("div", { cls: "row clue" + (q.off ? " off" : "") }, h("span", { cls: "thumb", style: tint(TYPE_COLOR[q.type]) }, art(q.type)),
       h("button", { cls: "grow", onclick: () => openDraft(q) }, h("b", {}, describe(q, lineName)),
         h("small", {}, q.answer ? answerText(q) + (losses.get(q.id) ? `, −${losses.get(q.id).toLocaleString()} stops` : "") : h("span", { "data-clock": q.id }, clock(q)))),
       q.answer && q.type !== "photo" && toggle(!q.off, () => { q.off = !q.off; recompute(); render(); }, "Apply this question"),
       iconBtn("close", "Remove question", () => remove(q.id)))),
   ];
+}
+
+// ---------- cards
+const tint = color => `--c:${color};--on:${["#3d7dff", "#8a63f5"].includes(color) ? "#fff" : "#1d2050"}`;   // white only reads on the two dark ones
+let deckPart = S.hand?.length ? "hand" : "all", cardFilter = "", undoHand = null;
+// The hand is a list of picture names; time bonuses are "time0" to "time4", so they follow the game size. It never goes into a shared link.
+S.hand ||= []; S.handMax ||= 6;
+const bonus = id => BONUSES[id.slice(4)]?.[["small", "medium", "large"].indexOf(S.game.size)];
+const cardOf = id => /^time\d$/.test(id) ? ["time", "#ff9f1c", `+${bonus(id)} minutes`, "Counts if it's still in your hand when you're found."] : [...CURSES, ...POWERUPS].find(c => c[0] === id);
+function setHand(hand, max = S.handMax, said) { undoHand = [S.hand, S.handMax]; S.hand = hand; S.handMax = max; save(); render(); toast(said); }
+function addCard(id) { setHand([...S.hand, id], S.handMax, `${cardOf(id)[2]} added, ${S.hand.length + 1} of ${S.handMax} in hand`); }
+function dropCard(at, played) {
+  const id = S.hand[at], rest = S.hand.filter((_, i) => i !== at), empties = played && ["move", "brain"].includes(id);   // both cost the whole hand
+  setHand(empties ? [] : rest, S.handMax + (played && id === "expand" ? 1 : 0), `${cardOf(id)[2]} ${played ? "played" : "discarded"}${empties ? ", hand discarded" : ""}`);
+}
+function handView() {
+  const n = S.hand.length, times = S.hand.filter(id => bonus(id)).map(bonus), sum = times.reduce((a, b) => a + b, 0), extra = Math.max(0, ...times) * S.hand.filter(id => id === "duplicate").length;
+  return [
+    h("div", { cls: "handbar" }, h("span", {}, h("b", {}, `${n} of ${S.handMax}`), h("small", {}, "cards")), h("span", {}, h("b", {}, `+${sum + extra} min`), h("small", {}, extra ? "with Duplicate" : "in time bonuses")),
+      undoHand && btn("Undo", () => { [S.hand, S.handMax] = undoHand; undoHand = null; save(); render(); }, "small")),
+    n > S.handMax && h("p", { cls: "bad" }, `Over the limit. Play or discard ${n - S.handMax}.`),
+    n ? h("div", { cls: "deck" }, S.hand.map((id, i) => cardBox(cardOf(id), h("div", { cls: "pair" }, bonus(id) ? null : btn("Play", () => dropCard(i, true), "main"), btn("Discard", () => dropCard(i, false))))))
+      : h("p", { cls: "soft" }, "Your hand is empty. Find the card you drew and tap Add."),
+    n > 0 || S.handMax > 6 ? btn("New round, empty hand", () => setHand([], 6, "Hand emptied"), "bad wide") : null,
+  ];
+}
+const cardBox = ([pic, color, name, text, cost], actions) => h("article", { style: tint(color) }, h("div", { cls: "face" }, h("b", {}, name), art(pic)),
+  h("p", {}, forSize(text, S.game.size)), cost && h("p", { cls: "cost" }, h("b", {}, "Cost: "), forSize(cost, S.game.size)), h("div", { cls: "acts" }, actions));
+function cardsTab() {
+  const list = h("div", {});
+  const groups = [["curse", "Curses", CURSES], ["power", "Powerups", POWERUPS], ["time", "Time bonuses", [["time", "#ff9f1c", "Time bonus", "Adds minutes to your hiding time, but only if it's still in your hand when you're found."]]]];
+  const adder = id => id === "time" ? h("div", { cls: "five" }, BONUSES.map((_, i) => btn(`+${bonus("time" + i)}`, () => addCard("time" + i), "main")))
+    : CURSES.some(c => c[0] === id) && S.hand.includes(id) ? h("button", { cls: "btn wide", disabled: "" }, "In your hand") : btn("Add to hand", () => addCard(id), "main wide");
+  const fill = () => {
+    const f = cardFilter.trim().toLowerCase();
+    const found = groups.filter(([id]) => deckPart === "all" || deckPart === id).map(([, label, cards]) => [label, cards.filter(c => [label, ...c.slice(2)].join(" ").toLowerCase().includes(f))]).filter(g => g[1].length);
+    list.replaceChildren(...found.flatMap(([label, cards]) => [h("h3", {}, label), h("div", { cls: "deck" }, cards.map(c => cardBox(c, adder(c[0]))))]),
+      h("p", { cls: "soft" }, found.length ? "In our own words. If your printed card differs, follow the card." : "No cards match."));
+  };
+  const parts = strip([["hand", `My hand (${S.hand.length})`], ["all", "All"], ["curse", "Curses"], ["power", "Powerups"], ["time", "Time"]].map(([id, l]) => chip(l, deckPart === id, () => { deckPart = id; $("#body").scrollTop = 0; render(); })));
+  if (deckPart === "hand") return [parts, handView()];
+  fill();
+  return [parts, h("input", { type: "search", placeholder: "Find a card", "aria-label": "Find a card", value: cardFilter, oninput: e => { cardFilter = e.target.value; fill(); } }), list];
 }
 
 // ---------- lines
@@ -469,6 +519,7 @@ function gameTab() {
     ADMIN ? adminView(g) : [h("h2", {}, g.name), h("p", { cls: "soft" }, `${areaText(g)}. ${s.label}, ${milesText(s.zone)} zones.`)],
     h("div", { cls: ADMIN ? "pair" : "" }, ADMIN && btn("Copy invite link", () => share(true), "sun"), btn("Share game", () => share(false), "main" + (ADMIN ? "" : " wide"))),
     S.qs.length > 0 && btn("Clear all questions", () => { const n = S.qs.length; S.qs = []; recompute(); render(); toast(`Cleared ${n} questions`); }, "bad wide"),
+    h("h3", {}, "Colors"), h("div", { cls: "chips" }, [["", "Match phone"], ["light", "Light"], ["dark", "Dark"]].map(([id, l]) => chip(l, (S.theme || "") === id, () => { S.theme = id; save(); setTheme(); render(); }))),
     fold("Google key (optional)", S.key && h("p", { cls: googleOn() ? "soft" : "bad" }, googleOn() ? "Google Maps is on." : "Google refused this key."),
       h("input", { type: "password", autocomplete: "off", placeholder: "Paste your key", value: S.key, "aria-label": "Google Maps key", onchange: e => { S.key = e.target.value.trim(); S.badKey = null; save(); location.reload(); } }),
       h("p", { cls: "soft" }, "Stays on this phone.")),
@@ -518,16 +569,17 @@ async function openLink() {
 function top() {
   $("#top").replaceChildren(h("b", {}, alive.size.toLocaleString()), h("span", {}, `of ${field.size.toLocaleString()} stops left`), h("span", { cls: "right" }, ADMIN ? "Admin" : S.game.name));
 }
-const TABS = [["ask", "Ask", askTab], ["lines", "Lines", linesTab], ["places", "Places", placesTab], ["game", "Game", gameTab]];
+const TABS = [["ask", "Ask", askTab], ["cards", "Cards", cardsTab], ["lines", "Lines", linesTab], ["places", "Places", placesTab], ["game", "Game", gameTab]];
 let last = "";
 function render() {
-  $("#tabs").replaceChildren(...TABS.map(([id, label]) => h("button", { "aria-current": String(tab === id), onclick: () => { tab = id; view = null; draft = null; focus = null; tapped = null; if (pad() < 100 && innerWidth < 800) snapTo(1); render(); draw(); } }, label)));
+  $("#tabs").replaceChildren(...TABS.map(([id, label]) => h("button", { "aria-current": String(tab === id), onclick: () => { tab = id; view = null; draft = null; focus = null; tapped = null; if (pad() < 100 && innerWidth < 800) snapTo(1); render(); draw(); } }, icon(id === "places" ? "pin" : id), h("span", {}, label))));
+  document.body.style.cssText = draft ? tint(TYPE_COLOR[draft.q.type]) : "";
   const body = $("#body"), at = [tab, view, focus, draft?.q.id].join(), keep = at === last ? body.scrollTop : 0; last = at;
   body.replaceChildren(...[view === "draft" ? draftView() : TABS.find(t => t[0] === tab)[2]()].flat(9).filter(x => x != null && x !== false && x !== 0 && x !== ""));
   body.scrollTop = keep;
   body.querySelectorAll(".strip").forEach(el => { const on = el.querySelector("[aria-pressed=true]"); if (on) el.scrollLeft = on.offsetLeft - el.clientWidth / 2 + on.offsetWidth / 2; });
 }
-const SNAPS = [28, .46, .86];
+const SNAPS = [28, .5, .86];
 let snap = 1;
 function snapTo(i) { snap = i; document.documentElement.style.setProperty("--sheet", i ? Math.round(SNAPS[i] * innerHeight) + "px" : SNAPS[0] + "px"); }
 function grabbing() {
@@ -552,6 +604,14 @@ function gpuLost() {   // phones drop the graphics context when memory is short 
   const again = () => { if (!document.hidden) location.reload(); };
   document.hidden ? addEventListener("visibilitychange", again, { once: true }) : setTimeout(again, 300);
 }
+
+function setTheme() {
+  const now = isDark();
+  if (document.documentElement.classList.toggle("dark", now) === wasDark) return;
+  wasDark = now; map?.theme(); draw();
+}
+let wasDark = isDark();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", setTheme);
 
 async function start() {
   snapTo(1); grabbing(); addEventListener("resize", () => { if (!document.activeElement?.matches("input")) snapTo(snap); }); performance.mark("start");

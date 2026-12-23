@@ -4,7 +4,7 @@
 const f = document.querySelector("#f"), log = t => document.querySelector("#log").append(t + "\n"), zz = ms => new Promise(r => setTimeout(r, ms));
 let D, W;
 const until = async (what, fn) => { for (let i = 0; i < 400; i++) { try { const v = fn(); if (v) return v; } catch {} await zz(100); } throw Error("never: " + what); };
-const open = async url => { f.src = "about:blank"; await zz(200); f.src = url; await until("ready", () => { D = f.contentDocument; W = f.contentWindow; return D.querySelectorAll("#tabs button").length === 4; }); };
+const open = async url => { f.src = "about:blank"; await zz(200); f.src = url; await until("ready", () => { D = f.contentDocument; W = f.contentWindow; return D.querySelectorAll("#tabs button").length === 5; }); };
 const tap = t => { const b = [...D.querySelectorAll("button")].find(b => b.textContent.trim().startsWith(t)); if (!b) throw Error("no button " + t); b.click(); };
 const left = () => +D.querySelector("#top b").textContent.replace(/,/g, ""), text = s => D.querySelector(s).innerText;
 const ok = (name, cond, extra = "") => { log((cond ? "ok   " : "FAIL ") + name + " " + extra); if (!cond) document.title = "FAIL"; };
@@ -34,6 +34,19 @@ const decodeLink = async l => { const b = Uint8Array.from(atob(l.split("#g=")[1]
   ok("links carry no key", !/"key"/.test(JSON.stringify(await decodeLink(invite))) && !/"key"/.test(JSON.stringify(await decodeLink(game))));
   tap("Places"); tap("Aquarium"); await until("list", () => /in play/.test(text("#body"))); ok("places list", /2 in play/.test(text("#body")) && /Steinhart/.test(text("#body")));
   tap("Ask"); tap("Measuring"); await until("split", () => D.querySelector(".outcome")); tap("Aquarium"); await zz(300); ok("measuring splits", D.querySelectorAll(".outcome").length === 2);
+  tap("Cards"); const deck = [...D.querySelectorAll(".deck article")], words = text("#body");
+  ok("whole deck, with pictures and effects", deck.length === 32 && deck.every(a => a.querySelector(".art").children.length && a.querySelector("p").textContent.length > 20), deck.length);
+  ok("every curse has its cost", D.querySelectorAll(".deck .cost").length === 24); ok("cards use this game's size", /For 1 hour, every door/.test(words) && /\+18/.test(words) && !/[{|}]|undefined/.test(words));
+  const put = n => [...D.querySelectorAll(".deck article")].find(a => a.querySelector("b").textContent === n).querySelector(".btn").click(), saved = () => JSON.parse(localStorage.seeker);
+  put("Jammed Door"); put("Draw 1, hold 1 more"); put("Duplicate"); tap("+18"); tap("+3"); tap("My hand"); ok("hand holds what you drew", /5 of 6/.test(text("#body")) && /\+39 min/.test(text("#body")) && D.querySelectorAll(".deck article").length === 5);
+  const act = (n, w) => [...[...D.querySelectorAll(".deck article")].find(a => a.querySelector("b").textContent === n).querySelectorAll(".btn")].find(b => b.textContent === w).click();
+  act("Draw 1, hold 1 more", "Play"); act("Duplicate", "Discard"); ok("playing and discarding", /3 of 7/.test(text("#body")) && /\+21 min/.test(text("#body"))); tap("Undo"); ok("undo", saved().hand.length === 4);
+  tap("Game"); ok("hand stays off shared links", !/hand|door/.test(JSON.stringify(await decodeLink(await copied("Share game"))))); await open("../"); tap("Cards"); ok("hand survives a reload", /4 of 7/.test(text("#body"))); tap("New round"); ok("new round empties it", !saved().hand.length && saved().handMax === 6); tap("All");
+  tap("Game"); tap("Dark"); await zz(300); ok("dark mode", D.documentElement.classList.contains("dark") && /^rgb\(23, 26, 56/.test(W.getComputedStyle(D.querySelector("#sheet")).backgroundColor)); await open("../"); ok("dark survives a reload", D.documentElement.classList.contains("dark")); tap("Game"); tap("Light"); ok("back to light", !D.documentElement.classList.contains("dark"));
+  { const m = await import("../js/art.js"), off = [];   // subjects keep their margin; scenery may bleed
+    for (const n of m.drawings) { const s = m.art(n); s.style = "position:fixed;left:0;top:0;width:1200px;height:760px"; document.body.append(s); const o = s.getBoundingClientRect(), z = s.querySelector(".subject").getCTM().a / 10;
+      for (const e of s.querySelectorAll(".subject :is(path, circle, ellipse, rect, text)")) { if (e.getAttribute("r") === "0" || (e.getAttribute("fill") === "none" && [null, "none"].includes(e.getAttribute("stroke")))) continue; const b = e.getBoundingClientRect(), k = (e.getAttribute("stroke-width") || 0) / 2 * z; if ((b.left - o.left) / 10 - k < 8 || (b.top - o.top) / 10 - k < 6 || (b.right - o.left) / 10 + k > 112 || (b.bottom - o.top) / 10 + k > 70) { off.push(n); break; } } s.remove(); }
+    ok("pictures keep their margin", !off.length, off); }
   tap("Lines"); ok("agencies", ["SMART", "Caltrain", "SamTrans"].every(a => D.querySelector("#body").textContent.includes(a)));
   tap("Game"); localStorage.removeItem("seeker"); await open("../"); tap("Ask"); tap("Measuring");      // every kind, whole Bay Area
   const kinds = [...D.querySelectorAll(".strip .chip")].map(c => c.textContent); let worst = 0, slow = "";

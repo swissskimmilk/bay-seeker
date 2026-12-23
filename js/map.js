@@ -13,9 +13,10 @@ export async function createMap(el, key, on) {
   return openMap(el, on);
 }
 
+const styleUrl = () => `https://tiles.openfreemap.org/styles/${isDark() ? "fiord" : "positron"}`;
 function openMap(el, on) {
   const map = new maplibregl.Map({
-    container: el, style: "https://tiles.openfreemap.org/styles/positron", center: [START.lon, START.lat], zoom: START.zoom,
+    container: el, style: styleUrl(), center: [START.lon, START.lat], zoom: START.zoom,
     minZoom: 7, maxZoom: 19, dragRotate: false, pitchWithRotate: false, attributionControl: false, pixelRatio: SHARP, fadeDuration: 0,
   });
   map.touchZoomRotate.disableRotation();
@@ -23,8 +24,8 @@ function openMap(el, on) {
   map.once("load", () => el.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show"));
   map.on("style.load", () => {
     for (const l of map.getStyle().layers) {
-      if (l.type === "fill" && /water/.test(l.id)) map.setPaintProperty(l.id, "fill-color", "#bfd9ea");
-      if (l.type === "fill" && /park|wood/.test(l.id)) map.setPaintProperty(l.id, "fill-color", "#dcebd8");
+      if (l.type === "fill" && /water/.test(l.id)) map.setPaintProperty(l.id, "fill-color", isDark() ? "#141a45" : "#bfd9ea");
+      if (l.type === "fill" && /park|wood/.test(l.id)) map.setPaintProperty(l.id, "fill-color", isDark() ? "#3b5560" : "#dcebd8");
     }
   });
   const overlay = new deck.MapboxOverlay({ interleaved: false, layers: [], pickingRadius: 14, useDevicePixels: SHARP });
@@ -34,6 +35,7 @@ function openMap(el, on) {
   map.on("moveend", () => on.move());
   return {
     kind: "open",
+    theme: () => map.setStyle(styleUrl()),
     draw: layers => overlay.setProps({ layers }),
     center: () => { const c = map.getCenter(); return [c.lat, c.lng]; },
     bounds: () => { const b = map.getBounds(); return [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()]; },
@@ -62,7 +64,8 @@ async function googleMap(box, key, on) {
   const map = new google.maps.Map(el, {
     center: { lat: START.lat, lng: START.lon }, zoom: START.zoom + 1, minZoom: 8, disableDefaultUI: true,
     gestureHandling: "greedy", clickableIcons: false, isFractionalZoomEnabled: true,
-    styles: [{ stylers: [{ saturation: -65 }, { lightness: 12 }] }, { featureType: "poi.business", stylers: [{ visibility: "off" }] },
+    colorScheme: isDark() ? "DARK" : "LIGHT",
+    styles: isDark() ? [] : [{ stylers: [{ saturation: -65 }, { lightness: 12 }] }, { featureType: "poi.business", stylers: [{ visibility: "off" }] },
              { featureType: "transit", stylers: [{ visibility: "off" }] }],
   });
   const overlay = new deck.GoogleMapsOverlay({ layers: [], pickingRadius: 14, useDevicePixels: SHARP });
@@ -79,6 +82,7 @@ async function googleMap(box, key, on) {
   map.addListener("idle", () => { const now = map.getCenter() + "/" + map.getZoom(); if (now !== last) { last = now; on.move(); } });
   return {
     kind: "google",
+    theme: () => location.reload(),     // Google sets its colors only once
     draw: layers => overlay.setProps({ layers }),
     center: () => { const c = map.getCenter(); return [c.lat(), c.lng()]; },
     bounds: () => { const b = map.getBounds(); return b ? [b.getSouthWest().lat(), b.getSouthWest().lng(), b.getNorthEast().lat(), b.getNorthEast().lng()] : boxBounds; },

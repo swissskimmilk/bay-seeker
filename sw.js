@@ -1,6 +1,6 @@
 // Network first, so a new push shows up at once; the saved copy covers dead zones.
 const CACHE = "bay-seeker";
-const FILES = ["./", "style.css", "icon.svg", "manifest.webmanifest", "js/app.js", "js/geo.js", "js/map.js", "js/places.js", "js/questions.js",
+const FILES = ["./", "style.css", "icon.svg", "manifest.webmanifest", "js/app.js", "js/art.js", "js/cards.js", "js/geo.js", "js/map.js", "js/places.js", "js/questions.js",
   "data/agencies.json", "data/places.json", "data/borders.json",
   "vendor/maplibre-gl.js", "vendor/maplibre-gl.css", "vendor/deck.min.js", "vendor/polygon-clipping.umd.min.js",
   "vendor/overpass-latin-400-normal.woff2", "vendor/overpass-latin-600-normal.woff2", "vendor/overpass-latin-800-normal.woff2"];

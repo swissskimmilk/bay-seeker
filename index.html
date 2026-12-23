@@ -5,12 +5,18 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Bay Seeker</title>
 <meta name="description" content="A Bay Area map for playing transit hide and seek">
-<meta name="theme-color" content="#14171a">
+<meta name="theme-color" content="#1d2050">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
+<script>
+// Set before the first paint, so dark mode never flashes white
+window.isDark = () => { let t; try { t = JSON.parse(localStorage.seeker).theme; } catch {} return t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; };
+document.documentElement.classList.toggle("dark", isDark());
+</script>
 </head>
 <body>
 <div id="map"></div>
@@ -25,5 +31,13 @@
 <script src="vendor/deck.min.js"></script>
 <script src="vendor/polygon-clipping.umd.min.js"></script>
 <script type="module" src="js/app.js"></script>
+<script>
+// Right after an update a phone can hold old and new files that don't fit together, and nothing starts. Fetch them fresh.
+addEventListener("load", () => setTimeout(() => {
+  if (document.querySelector("#body").childElementCount || Date.now() - (sessionStorage.refetched || 0) < 10000) return;
+  sessionStorage.refetched = Date.now();
+  Promise.all(["app", "art", "cards", "geo", "map", "places", "questions"].map(f => fetch(`js/${f}.js`, { cache: "reload" }))).then(() => location.reload(), () => {});
+}, 1500));
+</script>
 </body>
 </html>

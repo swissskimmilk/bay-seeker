@@ -3,9 +3,10 @@
 A phone-first map for playing transit hide and seek around the Bay Area. Static files, no build step.
 
 - **Ask**: try a question and see how each answer would split the map before asking it. Asked questions can be paused, edited or removed.
+- **Cards**: the hider deck in our own words, with effects and costs for the game size, and your own hand to track. The hand stays on your phone and is never in a shared link.
 - **Lines**: every line and stop for 32 Bay Area operators.
 - **Places**: aquariums, zoos and so on from OpenStreetMap, or Google's results if you add your own key (places under 5 reviews left out). Switch off any that should not count.
-- **Game**: the game map, sharing, and an optional Google key.
+- **Game**: the game map, sharing, light or dark colors, and an optional Google key.
 
 ## Set up a game
 
@@ -23,6 +24,10 @@ The app works without one, using OpenStreetMap. Anyone can paste their own key t
 The key is never stored in this repository. Place searches use Google's review counts, which bill at the Text Search Enterprise rate after the monthly free calls. One search takes 1 to 3 calls, or up to 24 for things like parks.
 
 Google does not promise that its API and its app return the same list. "Compare in Google Maps" opens the same search in Google Maps to check.
+
+## Pictures
+
+`js/art.js` holds original drawings made for this project. Each is scenery, which may run off the edge, plus a subject, which keeps a margin.
 
 ## Data
 
