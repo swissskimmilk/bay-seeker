@@ -30,8 +30,10 @@ let toastTimer;
 function toast(text) { const t = $("#toast"); t.textContent = text; t.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 3500); }
 
 // ---------- state
-const blankGame = () => ({ name: "Bay Area", size: "medium", area: "all", cities: [], counties: [], polygon: [], lines: null });
+const blankGame = () => ({ name: "Bay Area", size: "medium", area: "counties", cities: [], counties: ["San Francisco", "San Mateo", "Marin", "Alameda", "Contra Costa"], polygon: [], lines: null });
 const S = Object.assign({ qs: [], hidden: {}, show: null, key: "" }, JSON.parse(localStorage.seeker || "{}"));
+if (!S.v && S.game?.area === "all") delete S.game;   // saved before the five-county default
+S.v = 2;
 S.game = { ...blankGame(), ...S.game };
 const save = () => { try { localStorage.seeker = JSON.stringify(S); } catch { toast("This phone would not save the game"); } };
 let map, me = null, tab = "ask", view = null, draft = null, picking = null, focus = null, tapped = null;
@@ -46,7 +48,7 @@ async function loadData() {
   const get = f => fetch(f).then(r => { if (!r.ok) throw new Error(f); return r.json(); });
   const index = get("data/agencies.json").then(l => Promise.all(l.map(a => get(`data/${a.key}.json`).then(d => ({ ...d, region: a.region })))));
   const [pl, bo, ag] = await Promise.all([get("data/places.json").catch(() => ({})), get("data/borders.json"), index]);
-  for (const k in pl) osm[k] = pl[k].map(([name, a, o]) => ({ id: `osm:${a},${o}`, name, at: [a, o] }));
+  for (const k in pl) osm[k] = pl[k].map(([name, a, o, off]) => ({ id: `osm:${a},${o}`, name, at: [a, o], off: !!off }));
   borders = bo; agencies = ag;
   for (const a of ag) {
     const mine = a.stops.map(([name, la, lo]) => ({ name, at: [la, lo], ll: [lo, la], xy: toPlane([la, lo]), agency: a.key, lines: [] }));
@@ -236,7 +238,8 @@ function pickBar() {
 }
 
 // ---------- places
-const isHidden = p => (S.hidden[shown.kind] || []).includes(p.id);
+// S.hidden lists the places switched away from their default
+const leftOut = (kind, p) => (S.hidden[kind] || []).includes(p.id) !== !!p.off, isHidden = p => leftOut(shown.kind, p);
 const fits = p => contains(base, toPlane(p.at));
 const countable = () => shown.list.filter(p => fits(p) && (shown.source !== "google" || p.reviews >= 5));
 const googleOn = () => !!S.key && map?.kind === "google";
@@ -249,8 +252,7 @@ async function loadPlaces(kind, text) {
 }
 async function placesFor(kind) {   // the places that count for a question
   const r = await search(kind !== "bart" && S.key && map.kind === "google" ? S.key : "", kindOf(kind).search, osm[kind]);
-  const gone = new Set(S.hidden[kind] || []);
-  return r.list.filter(p => fits(p) && !gone.has(p.id) && (r.source !== "google" || p.reviews >= 5)).map(({ id, name, at }) => ({ id, name, at }));
+  return r.list.filter(p => fits(p) && !leftOut(kind, p) && (r.source !== "google" || p.reviews >= 5)).map(({ id, name, at }) => ({ id, name, at }));
 }
 
 // ---------- questions
@@ -433,7 +435,7 @@ function stopView() {
 // ---------- places tab
 let placeFilter = "";
 function placesTab() {
-  const list = countable().sort((a, b) => a.name.localeCompare(b.name)), google = googleOn(), rows = h("div", {});
+  const list = countable().sort((a, b) => isHidden(a) - isHidden(b) || a.name.localeCompare(b.name)), google = googleOn(), rows = h("div", {});
   const go = e => { e.preventDefault(); const t = e.target.elements.q.value.trim(); if (t) loadPlaces(PLACE_KINDS.find(k => k.search === t.toLowerCase())?.id || t.toLowerCase(), t); };
   const fill = () => {
     const f = placeFilter.toLowerCase(), hits = list.filter(p => p.name.toLowerCase().includes(f));
@@ -449,7 +451,7 @@ function placesTab() {
     strip(PLACE_KINDS.filter(listed).map(k => chip(k.label, shown.kind === k.id, () => { placeFilter = ""; loadPlaces(k.id, k.search); }))),
     shown.busy && h("p", { cls: "soft" }, "Loading…"), shown.error && h("p", { cls: "bad" }, shown.error),
     shown.kind && !shown.busy && !shown.error && [
-      h("div", { cls: "head" }, h("h2", {}, `${list.length.toLocaleString()} in play`), h("a", { cls: "link", target: "_blank", rel: "noopener", href: mapsSearch(shown.text, visibleCenter(), map.zoom()) }, "Compare on Google")),
+      h("div", { cls: "head" }, h("h2", {}, `${list.filter(p => !isHidden(p)).length.toLocaleString()} in play`), h("a", { cls: "link", target: "_blank", rel: "noopener", href: mapsSearch(shown.text, visibleCenter(), map.zoom()) }, "Compare on Google")),
       list.length > 12 && h("input", { type: "search", placeholder: "Filter", "aria-label": "Filter places", value: placeFilter, oninput: e => { placeFilter = e.target.value; fill(); } }), rows],
   ];
 }

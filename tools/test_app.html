@@ -13,7 +13,8 @@ const decodeLink = async l => { const b = Uint8Array.from(atob(l.split("#g=")[1]
 (async () => {
   localStorage.removeItem("seeker");
   await open("../?admin");
-  const all = left(); ok("whole bay loads", all > 15000, all);
+  const boxes = [...D.querySelectorAll("#map canvas")].map(c => c.getBoundingClientRect()); ok("drawing lines up with the streets", boxes.length === 2 && ["left", "top", "width", "height"].every(k => Math.abs(boxes[0][k] - boxes[1][k]) < 1), boxes.map(b => b.top)); const five = left(); ok("five counties load", five > 8000 && five < 15000, five); tap("Everywhere"); const all = left(); ok("whole bay loads", all > 15000, all);
+  tap("Counties"); for (const c of ["San Francisco", "San Mateo", "Marin", "Alameda", "Contra Costa"]) tap(c); 
   tap("Counties"); tap("San Francisco"); const sf = left(); ok("county map", sf > 2000 && sf < 5000, sf);
   tap("Cities"); await zz(50); tap("Berkeley"); const bk = left(); ok("city map", bk > 200 && bk < 1500, bk);
   tap("Draw it"); tap("Draw area"); ok("corner needed", D.querySelector("#pick .main").disabled);

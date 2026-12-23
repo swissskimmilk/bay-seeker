@@ -56,7 +56,23 @@ def places(kinds):
                 seen.setdefault((name, round(c["lat"], 3), round(c["lon"], 3)), [name, round(c["lat"], 5), round(c["lon"], 5)])
         out[kind] = sorted(seen.values())
         print(kind, len(out[kind]))
+    curate(out)
     path.write_text(json.dumps(out, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+
+
+def curate(out):
+    """Apply tools/curated.json. A fourth value of 1 means listed but off by default."""
+    for kind, c in json.loads(Path(__file__).with_name("curated.json").read_text(encoding="utf-8")).items():
+        if kind.startswith("_") or kind not in out:
+            continue
+        names = {r[0] for r in out[kind]}
+        gone = [n for n in c.get("off", []) + c.get("only", []) if n not in names]
+        if gone:
+            print("curated names no longer in", kind + ":", gone)
+        added = {r[0] for r in c.get("add", [])}
+        rows = [r[:3] + ([1] if r[0] in c.get("off", []) else []) for r in out[kind]
+                if r[0] not in added and (r[0] in c["only"] if "only" in c else True)]
+        out[kind] = sorted(rows + [r[:3] + ([1] if r[3] else []) for r in c.get("add", [])])
 
 
 def borders():
@@ -76,6 +92,12 @@ def borders():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["curate"]:       # just reapply curated.json, no download
+        path = OUT / "places.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        curate(data)
+        path.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+        raise SystemExit
     if not sys.argv[1:]:
         borders()
     places(sys.argv[1:] or list(KINDS))

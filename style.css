@@ -91,6 +91,7 @@ body.picking #sheet, body.picking #tabs, body.picking #fabs { display: none; }
 .point { min-height: 48px; } .point small { display: block; color: var(--soft); font-size: 13.5px; }
 .foot { position: sticky; bottom: -20px; background: #fff; padding: 4px 0 12px; margin-bottom: -20px; } .foot:empty { display: none; }
 #body details { border-bottom: 1px solid var(--rule); } #body details .row:last-child { border-bottom: 0; } #body summary { min-height: 50px; display: flex; align-items: center; font-weight: 600; cursor: pointer; list-style: none; }
-#body summary::-webkit-details-marker { display: none; } #body summary::after { content: ""; margin-left: auto; width: 9px; height: 9px; border: solid var(--soft); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); margin-right: 6px; } #body details[open] > #body summary::after { transform: rotate(225deg); }
+#body summary::-webkit-details-marker { display: none; } #body summary::after { content: ""; margin-left: auto; width: 9px; height: 9px; border: solid var(--soft); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); margin-right: 6px; } #body details[open] > summary::after { transform: rotate(225deg); }
 #body { -webkit-overflow-scrolling: touch; } #body, #tabs, #top { user-select: none; -webkit-user-select: none; }
-#grab { height: 28px; } .maplibregl-ctrl-top-left { top: calc(env(safe-area-inset-top) + 44px); }
+#grab { height: 28px; } /* move only the credit button: deck.gl puts its canvas in this corner too */
+.maplibregl-ctrl-top-left > .maplibregl-ctrl-attrib { margin-top: calc(env(safe-area-inset-top) + 54px); }

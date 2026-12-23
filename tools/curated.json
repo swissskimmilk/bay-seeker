@@ -1,0 +1,148 @@
+{
+ "_about": "Hand corrections on top of OpenStreetMap, checked against Google Maps searches for aquarium, zoo and amusement park on 2026-12-23. add: [name, lat, lon, 1 if off by default]. off: listed but off by default. only: the only names kept.",
+ "aquarium": {
+  "add": [
+   [
+    "Shark Experience",
+    38.13904,
+    -122.23243,
+    0
+   ],
+   [
+    "Aquatic Collection",
+    37.65297,
+    -122.11574,
+    1
+   ],
+   [
+    "Bay Bridge Aquarium",
+    37.81666,
+    -122.27936,
+    1
+   ],
+   [
+    "High Tide Aquatics",
+    37.79847,
+    -122.20821,
+    1
+   ],
+   [
+    "Ultimate Aquarium",
+    37.54374,
+    -122.30448,
+    1
+   ],
+   [
+    "Superway Aquarium",
+    37.63484,
+    -122.06249,
+    1
+   ],
+   [
+    "Pan Ocean Aquarium",
+    37.64223,
+    -122.13094,
+    1
+   ],
+   [
+    "Concord Aquarium",
+    38.00282,
+    -122.05148,
+    1
+   ],
+   [
+    "Tropical Fish World",
+    37.92156,
+    -122.31603,
+    1
+   ],
+   [
+    "CuriOdyssey",
+    37.58899,
+    -122.32501,
+    1
+   ]
+  ],
+  "off": [
+   "Doug Siden Visitor Center at Crab Cove",
+   "Seal Cove"
+  ]
+ },
+ "zoo": {
+  "add": [
+   [
+    "Palo Alto Junior Museum and Zoo",
+    37.44343,
+    -122.14443,
+    0
+   ],
+   [
+    "CuriOdyssey",
+    37.58899,
+    -122.32501,
+    1
+   ]
+  ],
+  "off": [
+   "Barron Park Donkeys",
+   "City Grazing Goat Cuddle Zone",
+   "Goat Contact Yard",
+   "Smile Farm",
+   "Tava's Jungleland"
+  ]
+ },
+ "amusement": {
+  "add": [
+   [
+    "Six Flags Hurricane Harbor Concord",
+    37.97406,
+    -122.05099,
+    0
+   ],
+   [
+    "Adventure Playground",
+    37.86313,
+    -122.31449,
+    1
+   ],
+   [
+    "San Francisco Carousel",
+    37.81001,
+    -122.41048,
+    1
+   ],
+   [
+    "iFLY Indoor Skydiving",
+    37.59862,
+    -122.06564,
+    1
+   ]
+  ],
+  "off": [
+   "Adventure Landing",
+   "Boom & Bust Course",
+   "House of Air",
+   "Sky Zone",
+   "Skystar Wheel - Fisherman’s Wharf"
+  ]
+ },
+ "airport": {
+  "only": [
+   "San Francisco International Airport",
+   "Oakland International Airport",
+   "San José Mineta International Airport",
+   "Sonoma County Airport"
+  ]
+ },
+ "consulate": {
+  "off": [
+   "Honorary Consulate General of the Czech Republic"
+  ]
+ },
+ "cinema": {
+  "off": [
+   "7D Experience",
+   "College of Notre Dame Theater"
+  ]
+ }
+}
